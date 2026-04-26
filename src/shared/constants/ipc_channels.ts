@@ -1,0 +1,31 @@
+export const IPC_CHANNELS = {
+  // Camera
+  CAMERA_LIST_DEVICES: 'camera:list-devices',
+  CAMERA_START_STREAM: 'camera:start-stream',
+  CAMERA_STOP_STREAM: 'camera:stop-stream',
+  CAMERA_CAPTURE_FRAME: 'camera:capture-frame',
+
+  // BLE
+  BLE_SCAN: 'ble:scan',
+  BLE_CONNECT: 'ble:connect',
+  BLE_DISCONNECT: 'ble:disconnect',
+  BLE_SET_LED: 'ble:set-led',
+  BLE_ALL_OFF: 'ble:all-off',
+  BLE_STATUS: 'ble:status',
+  BLE_STATUS_UPDATE: 'ble:status-update',
+  BLE_CONNECTED: 'ble:connected',
+  BLE_DISCONNECTED: 'ble:disconnected',
+
+  // Capture pipeline
+  PIPELINE_START: 'pipeline:start',
+  PIPELINE_PROGRESS: 'pipeline:progress',
+  PIPELINE_COMPLETE: 'pipeline:complete',
+  PIPELINE_CANCEL: 'pipeline:cancel',
+
+  // Application
+  APP_SELECT_DIRECTORY: 'app:select-directory',
+  APP_SAVE_FILE_DIALOG: 'app:save-file-dialog',
+  APP_OPEN_FILE_DIALOG: 'app:open-file-dialog',
+} as const;
+
+export type IpcChannel = typeof IPC_CHANNELS[keyof typeof IPC_CHANNELS];
