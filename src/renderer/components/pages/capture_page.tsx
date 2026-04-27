@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useCallback } from 'react';
+import React, { useEffect, useRef, useCallback, useState } from 'react';
 import { useCameraStore } from '../../stores/camera.store';
 import { usePipelineStore } from '../../stores/pipeline.store';
 import { useRobotStore } from '../../stores/robot.store';
@@ -84,6 +84,7 @@ const BandDotRow: React.FC<BandDotRowProps> = ({ name, nm, color, active, captur
 const CapturePage: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [pendingAddress, setPendingAddress] = React.useState('');
+  const [monoMode, setMonoMode] = useState(false);
 
   // Camera
   const {
@@ -282,7 +283,8 @@ const CapturePage: React.FC = () => {
             autoPlay
             playsInline
             muted
-            className="w-full h-full object-contain"
+            className="w-full h-full object-contain transition-all duration-200"
+            style={monoMode ? { filter: 'grayscale(1) contrast(1.1)' } : undefined}
           />
 
           {/* No signal */}
@@ -329,26 +331,47 @@ const CapturePage: React.FC = () => {
 
           {/* Viewport bottom bar */}
           <div className="absolute bottom-0 inset-x-0 h-10 flex items-center justify-end px-4 gap-3 bg-gradient-to-t from-black/60 to-transparent">
-            {isStreaming && !isRunning && (
+            {isStreaming && (
               <>
+                {/* Mono toggle — always visible when streaming */}
                 <button
-                  onClick={handleCapture}
-                  className="flex items-center gap-1.5 px-3 py-1 bg-msi-card/80 border border-msi-border rounded-sm text-[11px] text-msi-text hover:bg-msi-accent hover:border-msi-accent hover:text-white transition-colors"
+                  onClick={() => setMonoMode((m) => !m)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-[10px] font-mono uppercase border transition-colors ${
+                    monoMode
+                      ? 'bg-msi-accent border-msi-accent text-white'
+                      : 'bg-msi-card/80 border-msi-border text-msi-muted hover:text-msi-text'
+                  }`}
+                  title="Toggle monochrome preview"
                 >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/>
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="12" cy="12" r="10"/>
+                    <path d="M12 2a10 10 0 0 1 0 20" fill="currentColor" stroke="none"/>
                   </svg>
-                  Capture
+                  Mono
                 </button>
-                <button
-                  onClick={stopStream}
-                  className="flex items-center gap-1.5 px-3 py-1 bg-msi-card/80 border border-msi-border rounded-sm text-[11px] text-msi-muted hover:text-msi-text transition-colors"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                    <rect x="6" y="6" width="12" height="12" rx="1"/>
-                  </svg>
-                  Stop
-                </button>
+
+                {!isRunning && (
+                  <>
+                    <button
+                      onClick={handleCapture}
+                      className="flex items-center gap-1.5 px-3 py-1 bg-msi-card/80 border border-msi-border rounded-sm text-[11px] text-msi-text hover:bg-msi-accent hover:border-msi-accent hover:text-white transition-colors"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/>
+                      </svg>
+                      Capture
+                    </button>
+                    <button
+                      onClick={stopStream}
+                      className="flex items-center gap-1.5 px-3 py-1 bg-msi-card/80 border border-msi-border rounded-sm text-[11px] text-msi-muted hover:text-msi-text transition-colors"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                        <rect x="6" y="6" width="12" height="12" rx="1"/>
+                      </svg>
+                      Stop
+                    </button>
+                  </>
+                )}
               </>
             )}
           </div>
