@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect } from 'react';
 import PipelineStepRow from '../molecules/pipeline_step_row';
 import { usePipelineStore } from '../../stores/pipeline.store';
 import { useCameraStore } from '../../stores/camera.store';
@@ -21,19 +21,10 @@ const PipelinePanel: React.FC = () => {
     clearError,
   } = usePipelineStore();
 
-  const { captureFrame, saveFrame } = useCameraStore();
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-
-  useEffect(() => {
-    // Find the video element from the capture page (shared DOM)
-    videoRef.current = document.querySelector('video') as HTMLVideoElement | null;
-  });
+  const { captureCurrentFrame, saveFrame } = useCameraStore();
 
   useEffect(() => {
     const cleanup = subscribeToEvents(async (band: string) => {
-      // Capture frame from current video element
-      const video = document.querySelector('video') as HTMLVideoElement | null;
-      const step = steps.find((s) => s.band === band);
       const wavelength = band === 'UV' ? 365
         : band === 'Blue' ? 450
         : band === 'Green' ? 530
@@ -41,11 +32,9 @@ const PipelinePanel: React.FC = () => {
         : band === 'IR' ? 850
         : 0;
 
-      if (video) {
-        const frame = await captureFrame(video, band, wavelength);
-        if (frame) {
-          await saveFrame(frame.dataUrl, band);
-        }
+      const frame = await captureCurrentFrame(band, wavelength);
+      if (frame) {
+        await saveFrame(frame.dataUrl, band);
       }
 
       // Signal main process that capture is done
@@ -53,7 +42,7 @@ const PipelinePanel: React.FC = () => {
     });
 
     return cleanup;
-  }, [steps, captureFrame, saveFrame, subscribeToEvents]);
+  }, [captureCurrentFrame, saveFrame, subscribeToEvents]);
 
   const progressPct = totalSteps > 0 ? Math.round((currentStep / totalSteps) * 100) : 0;
 

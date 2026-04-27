@@ -8,12 +8,18 @@ interface CameraStore {
   isStreaming: boolean;
   error: string | null;
   capturedFrames: CapturedFrameDTO[];
+  /** Live video element registered by whichever page mounts the <video> tag */
+  videoEl: HTMLVideoElement | null;
 
   enumerateDevices: () => Promise<void>;
   selectDevice: (deviceId: string) => void;
   startStream: () => Promise<void>;
   stopStream: () => void;
+  /** Register the live <video> element so pipeline can capture regardless of active page */
+  registerVideoEl: (el: HTMLVideoElement | null) => void;
   captureFrame: (videoEl: HTMLVideoElement, band: string, wavelengthNm: number) => Promise<CapturedFrameDTO | null>;
+  /** Capture from the registered video element */
+  captureCurrentFrame: (band: string, wavelengthNm: number) => Promise<CapturedFrameDTO | null>;
   saveFrame: (dataUrl: string, band: string) => Promise<void>;
   clearFrames: () => void;
 }
@@ -25,6 +31,7 @@ export const useCameraStore = create<CameraStore>((set, get) => ({
   isStreaming: false,
   error: null,
   capturedFrames: [],
+  videoEl: null,
 
   enumerateDevices: async () => {
     try {
@@ -63,6 +70,10 @@ export const useCameraStore = create<CameraStore>((set, get) => ({
     set({ selectedDeviceId: deviceId });
   },
 
+  registerVideoEl: (el) => {
+    set({ videoEl: el });
+  },
+
   startStream: async () => {
     const { selectedDeviceId } = get();
     if (!selectedDeviceId) return;
@@ -94,6 +105,12 @@ export const useCameraStore = create<CameraStore>((set, get) => ({
       stream.getTracks().forEach((t) => t.stop());
     }
     set({ stream: null, isStreaming: false });
+  },
+
+  captureCurrentFrame: async (band, wavelengthNm) => {
+    const { videoEl, captureFrame } = get();
+    if (!videoEl) return null;
+    return captureFrame(videoEl, band, wavelengthNm);
   },
 
   captureFrame: async (videoEl, band, wavelengthNm) => {

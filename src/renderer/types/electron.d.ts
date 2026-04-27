@@ -1,5 +1,6 @@
 import type { BleDeviceDTO, BleStatusDTO, LedName, PipelineProgressDTO, PipelineStepDTO } from '../../shared/types/ble.types';
 import type { RobotStatusDTO, ServoIndex } from '../../shared/types/robot.types';
+import type { SaveFramePayload } from '../../main/ipc/camera.handlers';
 
 export {};
 
@@ -10,6 +11,10 @@ declare global {
 
       // Camera
       captureFrame: (dataUrl: string, band: string) => Promise<{ ok: boolean; path: string }>;
+      saveSession: (
+        frames: SaveFramePayload[],
+        sessionId: string,
+      ) => Promise<{ ok: boolean; cancelled?: boolean; dir?: string; paths?: Record<string, string>; error?: string }>;
 
       // Application dialogs
       selectDirectory: () => Promise<string | null>;

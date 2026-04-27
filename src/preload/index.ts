@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { IPC_CHANNELS } from '../shared/constants/ipc_channels';
 import type { BleConnectPayload, BleDeviceDTO, BleStatusDTO, LedName, PipelineProgressDTO, PipelineStepDTO } from '../shared/types/ble.types';
 import type { RobotStatusDTO, ServoIndex, SetServoPayload } from '../shared/types/robot.types';
+import type { SaveFramePayload } from '../main/ipc/camera.handlers';
 
 const electronAPI = {
   platform: process.platform,
@@ -9,6 +10,9 @@ const electronAPI = {
   // Camera
   captureFrame: (dataUrl: string, band: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.CAMERA_CAPTURE_FRAME, dataUrl, band),
+
+  saveSession: (frames: SaveFramePayload[], sessionId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CAMERA_SAVE_SESSION, frames, sessionId),
 
   // Application dialogs
   selectDirectory: () =>

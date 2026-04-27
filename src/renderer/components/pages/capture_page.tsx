@@ -107,6 +107,7 @@ const CapturePage: React.FC = () => {
     captureFrame,
     saveFrame,
     capturedFrames,
+    registerVideoEl,
   } = useCameraStore();
 
   // Enumerate on mount
@@ -115,6 +116,12 @@ const CapturePage: React.FC = () => {
     navigator.mediaDevices.addEventListener('devicechange', enumerateDevices);
     return () => navigator.mediaDevices.removeEventListener('devicechange', enumerateDevices);
   }, [enumerateDevices]);
+
+  // Register video element in store so pipeline can capture from any page
+  useEffect(() => {
+    registerVideoEl(videoRef.current);
+    return () => registerVideoEl(null);
+  }, [registerVideoEl]);
 
   // Bind stream to video
   useEffect(() => {

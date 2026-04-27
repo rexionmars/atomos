@@ -4,6 +4,7 @@ export const IPC_CHANNELS = {
   CAMERA_START_STREAM: 'camera:start-stream',
   CAMERA_STOP_STREAM: 'camera:stop-stream',
   CAMERA_CAPTURE_FRAME: 'camera:capture-frame',
+  CAMERA_SAVE_SESSION: 'camera:save-session',
 
   // BLE — MSI device
   BLE_SCAN: 'ble:scan',
