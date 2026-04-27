@@ -2,6 +2,7 @@ import React from 'react';
 import { useUIStore, type ActivePage } from './stores/ui.store';
 import MainLayout from './components/templates/main_layout';
 import CapturePage from './components/pages/capture_page';
+import RobotPage from './components/pages/robot_page';
 
 const pageComponents: Record<ActivePage, React.FC> = {
   capture: CapturePage,
@@ -10,6 +11,7 @@ const pageComponents: Record<ActivePage, React.FC> = {
       <span className="text-xs text-msi-muted tracking-widest uppercase">Analysis — pending</span>
     </div>
   ),
+  robot: RobotPage,
 };
 
 const App: React.FC = () => {

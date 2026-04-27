@@ -1,5 +1,9 @@
 export type LedName = 'uv' | 'red' | 'blue' | 'green' | 'ir';
 
+export interface BleConnectPayload {
+  address: string;
+}
+
 export interface BleDeviceDTO {
   name: string;
   address: string;

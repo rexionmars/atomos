@@ -12,6 +12,9 @@ import { rendererConfig } from './webpack.renderer.config';
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
+    extendInfo: {
+      NSBluetoothAlwaysUsageDescription: 'Atomos uses Bluetooth to control the robot and LED controller.',
+    },
   },
   rebuildConfig: {},
   makers: [

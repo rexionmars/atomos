@@ -10,6 +10,7 @@
     "make": "electron-forge make"
   },
   "dependencies": {
+    "@abandonware/noble": "^1.9.2-26",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zustand": "^4.5.5"
@@ -22,6 +23,7 @@
     "@electron-forge/maker-zip": "^7.5.0",
     "@electron-forge/plugin-auto-unpack-natives": "^7.5.0",
     "@electron-forge/plugin-webpack": "^7.5.0",
+    "@types/noble": "^0.0.44",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vercel/webpack-asset-relocator-loader": "^1.7.3",

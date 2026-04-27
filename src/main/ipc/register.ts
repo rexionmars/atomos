@@ -1,6 +1,7 @@
 import { ipcMain, dialog, BrowserWindow } from 'electron';
 import { IPC_CHANNELS } from '../../shared/constants/ipc_channels';
 import { registerCameraHandlers } from './camera.handlers';
+import { registerBleHandlers } from './ble.handlers';
 
 export function registerAppHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.APP_SELECT_DIRECTORY, async () => {
@@ -45,4 +46,5 @@ export function registerAppHandlers(): void {
 export function registerAllHandlers(): void {
   registerAppHandlers();
   registerCameraHandlers();
+  registerBleHandlers();
 }

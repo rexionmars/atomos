@@ -35,3 +35,45 @@ select {
   background: #2e2e2e;
   border-radius: 1px;
 }
+
+/* ── Servo / pipeline range slider ──────────────────────────────────────── */
+input[type='range'].servo-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  background: linear-gradient(
+    to right,
+    #e85d04 var(--pct, 50%),
+    #2e2e2e var(--pct, 50%)
+  );
+  border-radius: 2px;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type='range'].servo-slider:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+input[type='range'].servo-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #e85d04;
+  cursor: pointer;
+  border: 2px solid #141414;
+  box-shadow: 0 0 0 1px #e85d04;
+  transition: transform 0.1s;
+}
+
+input[type='range'].servo-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.2);
+}
+
+input[type='range'].servo-slider:disabled::-webkit-slider-thumb {
+  cursor: default;
+  transform: none;
+}

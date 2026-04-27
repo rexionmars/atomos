@@ -29,12 +29,26 @@ const IconChart = () => (
     <line x1="6" y1="20" x2="6" y2="14"/>
   </svg>
 );
+const IconRobot = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+    <rect x="8" y="18" width="8" height="3" rx="1"/>
+    <line x1="12" y1="18" x2="12" y2="14"/>
+    <circle cx="12" cy="13" r="1.5"/>
+    <line x1="12" y1="11.5" x2="7" y2="8"/>
+    <circle cx="6.5" cy="7.5" r="1.5"/>
+    <line x1="12" y1="11.5" x2="17" y2="8"/>
+    <circle cx="17.5" cy="7.5" r="1.5"/>
+    <line x1="6.5" y1="6" x2="6.5" y2="4"/>
+    <line x1="17.5" y1="6" x2="17.5" y2="4"/>
+  </svg>
+);
 
 interface NavItem { page: ActivePage; icon: React.FC; label: string; }
 
 const navItems: NavItem[] = [
   { page: 'capture',  icon: IconCamera, label: 'Capture' },
   { page: 'analysis', icon: IconChart,  label: 'Analysis' },
+  { page: 'robot',    icon: IconRobot,  label: 'Robot' },
 ];
 
 // ── TopBar metric pill ─────────────────────────────────────────────────────
