@@ -34,6 +34,7 @@ export const IPC_CHANNELS = {
   APP_SELECT_DIRECTORY: 'app:select-directory',
   APP_SAVE_FILE_DIALOG: 'app:save-file-dialog',
   APP_OPEN_FILE_DIALOG: 'app:open-file-dialog',
+  APP_WRITE_FILE:       'app:write-file',
 
   // Python analysis backend
   PY_HEALTH:          'py:health',

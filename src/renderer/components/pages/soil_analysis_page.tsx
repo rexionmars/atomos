@@ -11,15 +11,7 @@ import { useROI } from '../../hooks/use_roi';
 
 // ── Export helpers ────────────────────────────────────────────────────────────
 
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a   = document.createElement('a');
-  a.href = url; a.download = filename; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-}
-
-function exportSoilCSV(soil: PySoil, spectrum: Record<string, number> | null, modelR2: Record<string, number>) {
-  const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+function buildCSVContent(soil: PySoil, spectrum: Record<string, number> | null, modelR2: Record<string, number>): string {
   const rows: string[][] = [
     ['Property', 'Value', 'Unit', 'R2_CV', 'Source'],
     ['organic_carbon_pct', String(soil.organic_carbon_pct ?? ''), '%', String(modelR2['organic_carbon_pct'] ?? ''), soil.pls_available ? 'PLS/OSSL' : 'heuristic'],
@@ -41,16 +33,15 @@ function exportSoilCSV(soil: PySoil, spectrum: Record<string, number> | null, mo
     ['Band', 'Reflectance_pct', '', '', ''],
     ...Object.entries(spectrum ?? {}).map(([b, v]) => [b, String((v * 100).toFixed(3)), '%', '', '']),
   ];
-  const csv = rows.map((r) => r.join(',')).join('\n');
-  downloadBlob(new Blob([csv], { type: 'text/csv' }), `soil_analysis_${ts}.csv`);
+  return rows.map((r) => r.join(',')).join('\n');
 }
 
-async function exportSoilPNG(
+function buildCompositeCanvas(
   radarRef: React.RefObject<HTMLCanvasElement>,
   indexCanvasRefs: React.RefObject<HTMLCanvasElement>[],
   indexLabels: string[],
   soil: PySoil | null,
-) {
+): HTMLCanvasElement {
   const PAD = 16, COL = 3, TITLE_H = 28, CELL_W = 200, CELL_H = 160, LABEL_H = 18;
   const radarSize = radarRef.current ? radarRef.current.width : 0;
 
@@ -58,43 +49,38 @@ async function exportSoilPNG(
     .map((r, i) => ({ canvas: r.current, label: indexLabels[i] }))
     .filter((m) => m.canvas !== null);
 
-  const rows    = Math.ceil(maps.length / COL);
+  const mapRows = Math.ceil(maps.length / COL);
   const totalW  = PAD + (radarSize > 0 ? radarSize + PAD : 0) + COL * (CELL_W + PAD);
-  const mapsH   = rows * (CELL_H + LABEL_H + PAD);
-  const totalH  = TITLE_H + PAD + Math.max(radarSize + PAD, mapsH) + PAD;
+  const mapsH   = mapRows * (CELL_H + LABEL_H + PAD);
+  const totalH  = TITLE_H + PAD + Math.max(radarSize + PAD * 2 + 8 * 11, mapsH) + PAD;
 
-  const out  = document.createElement('canvas');
-  out.width  = totalW;
-  out.height = totalH;
-  const ctx  = out.getContext('2d')!;
+  const out = document.createElement('canvas');
+  out.width = totalW; out.height = totalH;
+  const ctx = out.getContext('2d')!;
 
-  // Background
   ctx.fillStyle = '#0d1117';
   ctx.fillRect(0, 0, totalW, totalH);
 
-  // Title bar
   ctx.fillStyle = '#f59e0b';
-  ctx.font      = 'bold 13px monospace';
+  ctx.font = 'bold 13px monospace';
   ctx.textBaseline = 'middle';
   ctx.fillText('SOIL ANALYSIS — Atomos MSI', PAD, TITLE_H / 2);
 
-  const ts = new Date().toLocaleString();
   ctx.fillStyle = '#64748b';
-  ctx.font      = '10px monospace';
+  ctx.font = '10px monospace';
   ctx.textAlign = 'right';
-  ctx.fillText(ts, totalW - PAD, TITLE_H / 2);
+  ctx.fillText(new Date().toLocaleString(), totalW - PAD, TITLE_H / 2);
   ctx.textAlign = 'left';
 
-  let curY = TITLE_H + PAD;
+  const curY = TITLE_H + PAD;
 
-  // Radar
   if (radarRef.current && radarSize > 0) {
     ctx.drawImage(radarRef.current, PAD, curY, radarSize, radarSize);
     if (soil) {
       ctx.fillStyle = '#94a3b8';
-      ctx.font      = '9px monospace';
+      ctx.font = '9px monospace';
       ctx.textBaseline = 'top';
-      const lines = [
+      [
         `OC: ${soil.organic_carbon_pct?.toFixed(1) ?? '—'}%`,
         `TC: ${soil.total_carbon_pct?.toFixed(1) ?? '—'}%`,
         `pH: ${soil.ph_estimate?.toFixed(1) ?? '—'}`,
@@ -103,30 +89,23 @@ async function exportSoilPNG(
         `Fe: ${(soil.iron_oxide_rel * 100).toFixed(0)}%`,
         `Texture: ${soil.texture_class}`,
         soil.pls_available ? '● PLS/OSSL active' : '○ heuristic mode',
-      ];
-      lines.forEach((l, i) => ctx.fillText(l, PAD, curY + radarSize + 6 + i * 11));
+      ].forEach((l, i) => ctx.fillText(l, PAD, curY + radarSize + 6 + i * 11));
     }
   }
 
-  // Index maps grid
   const mapsOffX = PAD + (radarSize > 0 ? radarSize + PAD : 0);
   maps.forEach(({ canvas, label }, i) => {
     const col = i % COL, row = Math.floor(i / COL);
-    const x   = mapsOffX + col * (CELL_W + PAD);
-    const y   = curY + row * (CELL_H + LABEL_H + PAD);
+    const x = mapsOffX + col * (CELL_W + PAD);
+    const y = curY + row * (CELL_H + LABEL_H + PAD);
     ctx.drawImage(canvas!, x, y, CELL_W, CELL_H);
-    ctx.fillStyle    = '#94a3b8';
-    ctx.font         = '8px monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '8px monospace';
     ctx.textBaseline = 'top';
     ctx.fillText(label, x, y + CELL_H + 4);
   });
 
-  out.toBlob((blob) => {
-    if (blob) {
-      const ts2 = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      downloadBlob(blob, `soil_analysis_${ts2}.png`);
-    }
-  }, 'image/png');
+  return out;
 }
 
 // ── Palette ───────────────────────────────────────────────────────────────────
@@ -595,35 +574,46 @@ const SoilAnalysisPage: React.FC = () => {
   const soil: PySoil | null = result?.soil ?? null;
   const modelR2 = soil?.model_r2 ?? {};
 
-  // Close export menu on outside click
-  useEffect(() => {
-    if (!exportMenu) return;
-    const close = () => setExportMenu(false);
-    window.addEventListener('click', close, { once: true });
-    return () => window.removeEventListener('click', close);
-  }, [exportMenu]);
-
   const handleAnalyse = useCallback(async () => {
     if (capturedFrames.length === 0) return;
     await analyse({ frames: capturedFrames, roi: roi ?? undefined });
   }, [capturedFrames, roi, analyse]);
 
   const handleExportPNG = useCallback(async () => {
-    setExporting(true); setExportMenu(false);
+    setExportMenu(false);
+    setExporting(true);
     try {
-      await exportSoilPNG(
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const filePath = await window.electronAPI.saveFileDialog(
+        `soil_analysis_${ts}.png`,
+        [{ name: 'PNG Image', extensions: ['png'] }],
+      );
+      if (!filePath) return;
+      const composed = buildCompositeCanvas(
         radarCanvasRef,
         indexCanvasRefs.current,
         SOIL_INDEX_MAPS.map((m) => m.label),
         soil,
       );
-    } finally { setExporting(false); }
+      const dataUrl = composed.toDataURL('image/png');
+      const base64  = dataUrl.replace(/^data:image\/png;base64,/, '');
+      await window.electronAPI.writeFile(filePath, base64, 'base64');
+    } finally {
+      setExporting(false);
+    }
   }, [soil]);
 
-  const handleExportCSV = useCallback(() => {
+  const handleExportCSV = useCallback(async () => {
     if (!soil) return;
     setExportMenu(false);
-    exportSoilCSV(soil, spectrum, modelR2);
+    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filePath = await window.electronAPI.saveFileDialog(
+      `soil_analysis_${ts}.csv`,
+      [{ name: 'CSV File', extensions: ['csv'] }],
+    );
+    if (!filePath) return;
+    const content = buildCSVContent(soil, spectrum, modelR2);
+    await window.electronAPI.writeFile(filePath, content, 'utf8');
   }, [soil, spectrum, modelR2]);
   const hasSoilResult = soil !== null;
 
@@ -707,7 +697,7 @@ const SoilAnalysisPage: React.FC = () => {
           {/* Export dropdown */}
           <div className="relative">
             <button
-              onClick={() => setExportMenu((v) => !v)}
+              onClick={(e) => { e.stopPropagation(); setExportMenu((v) => !v); }}
               disabled={!hasSoilResult || exporting}
               className="px-3 py-1.5 text-[9px] font-mono uppercase tracking-widest border border-msi-border text-msi-muted hover:border-msi-text hover:text-msi-text transition-colors disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1.5"
             >
@@ -726,32 +716,39 @@ const SoilAnalysisPage: React.FC = () => {
               </svg>
             </button>
             {exportMenu && (
-              <div className="absolute right-0 top-full mt-1 z-50 bg-msi-surface border border-msi-border rounded shadow-xl w-40 flex flex-col overflow-hidden">
-                <button
-                  onClick={handleExportPNG}
-                  className="flex items-center gap-2 px-3 py-2 text-[9px] font-mono text-msi-text hover:bg-msi-accent/15 hover:text-msi-accent transition-colors text-left"
-                >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <rect x="3" y="3" width="18" height="18" rx="2"/>
-                    <circle cx="8.5" cy="8.5" r="1.5"/>
-                    <polyline points="21 15 16 10 5 21"/>
-                  </svg>
-                  PNG — Charts
-                </button>
-                <button
-                  onClick={handleExportCSV}
-                  className="flex items-center gap-2 px-3 py-2 text-[9px] font-mono text-msi-text hover:bg-msi-accent/15 hover:text-msi-accent transition-colors text-left"
-                >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                    <polyline points="14 2 14 8 20 8"/>
-                    <line x1="16" y1="13" x2="8" y2="13"/>
-                    <line x1="16" y1="17" x2="8" y2="17"/>
-                    <polyline points="10 9 9 9 8 9"/>
-                  </svg>
-                  CSV — Data
-                </button>
-              </div>
+              <>
+                {/* Backdrop — closes menu on outside click */}
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setExportMenu(false)}
+                />
+                <div className="absolute right-0 top-full mt-1 z-50 bg-msi-surface border border-msi-border rounded shadow-xl w-44 flex flex-col overflow-hidden">
+                  <button
+                    onClick={handleExportPNG}
+                    className="flex items-center gap-2 px-3 py-2.5 text-[9px] font-mono text-msi-text hover:bg-msi-accent/15 hover:text-msi-accent transition-colors text-left"
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="3" y="3" width="18" height="18" rx="2"/>
+                      <circle cx="8.5" cy="8.5" r="1.5"/>
+                      <polyline points="21 15 16 10 5 21"/>
+                    </svg>
+                    PNG — Charts
+                  </button>
+                  <button
+                    onClick={handleExportCSV}
+                    className="flex items-center gap-2 px-3 py-2.5 text-[9px] font-mono text-msi-text hover:bg-msi-accent/15 hover:text-msi-accent transition-colors text-left"
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                      <polyline points="14 2 14 8 20 8"/>
+                      <line x1="16" y1="13" x2="8" y2="13"/>
+                      <line x1="16" y1="17" x2="8" y2="17"/>
+                      <polyline points="10 9 9 9 8 9"/>
+                    </svg>
+                    CSV — Data
+                  </button>
+                </div>
+              </>
             )}
           </div>
 

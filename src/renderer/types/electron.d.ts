@@ -19,8 +19,9 @@ declare global {
 
       // Application dialogs
       selectDirectory: () => Promise<string | null>;
-      saveFileDialog: (defaultName: string) => Promise<string | null>;
+      saveFileDialog: (defaultName: string, filters?: { name: string; extensions: string[] }[]) => Promise<string | null>;
       openFileDialog: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>;
+      writeFile: (filePath: string, data: string, encoding: 'utf8' | 'base64') => Promise<{ ok: boolean; error?: string }>;
 
       // BLE — single connection to Robot (which relays LED commands to MSI via UART)
       bleScan: (timeoutMs?: number) => Promise<BleDeviceDTO[]>;

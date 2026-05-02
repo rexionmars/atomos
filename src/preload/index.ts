@@ -32,8 +32,11 @@ const electronAPI = {
   selectDirectory: () =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SELECT_DIRECTORY),
 
-  saveFileDialog: (defaultName: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SAVE_FILE_DIALOG, defaultName),
+  saveFileDialog: (defaultName: string, filters?: { name: string; extensions: string[] }[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SAVE_FILE_DIALOG, defaultName, filters),
+
+  writeFile: (filePath: string, data: string, encoding: 'utf8' | 'base64') =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_WRITE_FILE, filePath, data, encoding),
 
   openFileDialog: (filters?: { name: string; extensions: string[] }[]) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_OPEN_FILE_DIALOG, filters),
