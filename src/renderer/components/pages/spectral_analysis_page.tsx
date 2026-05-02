@@ -3,12 +3,14 @@ import { useCameraStore } from '../../stores/camera.store';
 import type { CapturedFrameDTO } from '../../../shared/types/camera.types';
 import {
   BAND_NM, BAND_COLORS, BAND_ORDER,
-  BandData, IndexDef, INDICES, MATERIAL_SIGNATURES,
-  getLum, lumCache,
+  BandData, IndexDef, INDICES,
+  getLum,
   computeStats, SceneStats,
   classifyMaterial, inferFunctionalGroups,
   cosineSim,
+  type Rect,
 } from '../../utils/spectral';
+import { useROI } from '../../hooks/use_roi';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -17,6 +19,25 @@ interface BandStats extends SceneStats {
   p25:       number;
   p75:       number;
   histogram: number[]; // 32 buckets 0-255
+}
+
+// ── Extract ROI pixel slices from BandData ────────────────────────────────────
+
+function sliceBandDataToROI(bandData: BandData, roi: Rect, imgW: number): BandData {
+  const roiN = roi.w * roi.h;
+  if (roiN <= 0) return bandData;
+  const result: BandData = new Map();
+  for (const [band, lum] of bandData) {
+    const slice = new Float32Array(roiN);
+    let si = 0;
+    for (let ry = roi.y; ry < roi.y + roi.h; ry++) {
+      for (let rx = roi.x; rx < roi.x + roi.w; rx++) {
+        slice[si++] = lum[ry * imgW + rx] ?? 0;
+      }
+    }
+    result.set(band, slice);
+  }
+  return result;
 }
 
 // ── Compute full stats with percentiles + histogram ───────────────────────────
@@ -697,6 +718,62 @@ function downloadBlob(content: string, filename: string, mime: string) {
   URL.revokeObjectURL(url);
 }
 
+// ── Band preview canvas (used as ROI selector) ────────────────────────────────
+
+const BandPreviewCanvas: React.FC<{
+  bandData: BandData | null;
+  imgW: number;
+  imgH: number;
+  containerRef: React.RefObject<HTMLDivElement>;
+  overlayRef: React.RefObject<HTMLCanvasElement>;
+  onMouseDown: (e: React.MouseEvent) => void;
+}> = ({ bandData, imgW, imgH, containerRef, overlayRef, onMouseDown }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !bandData || imgW === 0) return;
+    // Draw first available band as grayscale
+    const firstBand = BAND_ORDER.find((b) => bandData.has(b));
+    if (!firstBand) return;
+    const lum = bandData.get(firstBand)!;
+    canvas.width  = imgW;
+    canvas.height = imgH;
+    const ctx = canvas.getContext('2d')!;
+    const imageData = ctx.createImageData(imgW, imgH);
+    for (let i = 0; i < lum.length; i++) {
+      const v = lum[i];
+      imageData.data[i * 4 + 0] = v;
+      imageData.data[i * 4 + 1] = v;
+      imageData.data[i * 4 + 2] = v;
+      imageData.data[i * 4 + 3] = 255;
+    }
+    ctx.putImageData(imageData, 0, 0);
+  }, [bandData, imgW, imgH]);
+
+  if (!bandData || imgW === 0) return null;
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative w-full bg-black rounded overflow-hidden"
+      style={{ height: 90, cursor: 'crosshair' }}
+      onMouseDown={onMouseDown}
+    >
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 w-full h-full object-contain"
+        style={{ imageRendering: 'pixelated' }}
+      />
+      <canvas
+        ref={overlayRef}
+        className="absolute inset-0 w-full h-full pointer-events-none"
+        style={{ zIndex: 10 }}
+      />
+    </div>
+  );
+};
+
 // ── Main SpectralAnalysisPage ─────────────────────────────────────────────────
 
 const SpectralAnalysisPage: React.FC = () => {
@@ -708,7 +785,14 @@ const SpectralAnalysisPage: React.FC = () => {
   const extraFrames = capturedFrames.filter((f) => !BAND_ORDER.includes(f.band));
   const allFrames   = [...orderedFrames, ...extraFrames];
 
-  const [bandData,   setBandData]   = useState<BandData | null>(null);
+  const [bandData,      setBandData]      = useState<BandData | null>(null);
+  const [imgW,          setImgW]          = useState(0);
+  const [imgH,          setImgH]          = useState(0);
+  // Full-image derived values (source of truth)
+  const [fullStats,     setFullStats]     = useState<BandStats[]>([]);
+  const [fullMeanSpec,  setFullMeanSpec]  = useState<Record<string, number>>({});
+  const [fullIndexVals, setFullIndexVals] = useState<Record<string, number>>({});
+  // Currently displayed (either full or ROI)
   const [stats,      setStats]      = useState<BandStats[]>([]);
   const [meanSpec,   setMeanSpec]   = useState<Record<string, number>>({});
   const [indexVals,  setIndexVals]  = useState<Record<string, number>>({});
@@ -719,21 +803,47 @@ const SpectralAnalysisPage: React.FC = () => {
   // Spectral history for ghost traces
   const [history, setHistory] = useState<{ label: string; values: Record<string, number> }[]>([]);
 
-  // Compute on new frames
+  // ROI
+  const previewContainerRef = useRef<HTMLDivElement>(null);
+  const roiOverlayRef       = useRef<HTMLCanvasElement>(null);
+
+  const { roi, handlers: roiHandlers, clearROI } = useROI(
+    previewContainerRef,
+    imgW,
+    imgH,
+    undefined,
+    roiOverlayRef,
+  );
+
+  // Compute on new frames (full image)
   useEffect(() => {
-    if (allFrames.length === 0) { setBandData(null); setStats([]); setMeanSpec({}); setIndexVals({}); return; }
+    if (allFrames.length === 0) {
+      setBandData(null); setImgW(0); setImgH(0);
+      setFullStats([]); setFullMeanSpec({}); setFullIndexVals({});
+      setStats([]); setMeanSpec({}); setIndexVals({});
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     (async () => {
       const map: BandData = new Map();
-      for (const f of allFrames) map.set(f.band, await getLum(f.dataUrl));
+      let W = 0, H = 0;
+      for (const f of allFrames) {
+        const lum = await getLum(f.dataUrl);
+        map.set(f.band, lum);
+        if (!W) {
+          const img = new Image();
+          await new Promise<void>((res) => { img.onload = () => res(); img.src = f.dataUrl; });
+          W = img.naturalWidth; H = img.naturalHeight;
+        }
+      }
       if (cancelled) return;
 
-      const fullStats: BandStats[] = [];
+      const fs: BandStats[] = [];
       const ms: Record<string, number> = {};
       for (const [band, lum] of map) {
         const s = computeFullStats(lum, band);
-        fullStats.push(s);
+        fs.push(s);
         ms[band] = s.mean / 255;
       }
 
@@ -750,19 +860,56 @@ const SpectralAnalysisPage: React.FC = () => {
 
       if (cancelled) return;
       setBandData(map);
-      setStats(fullStats);
+      setImgW(W); setImgH(H);
+      setFullStats(fs);
+      setFullMeanSpec(ms);
+      setFullIndexVals(iv);
+      setStats(fs);
       setMeanSpec(ms);
       setIndexVals(iv);
 
       // Push to history
       const snapshot: Record<string, number> = {};
-      for (const s of fullStats) snapshot[s.band] = s.mean;
+      for (const s of fs) snapshot[s.band] = s.mean;
       setHistory((prev) => [...prev.slice(-4), { label: new Date().toLocaleTimeString(), values: snapshot }]);
       setLoading(false);
     })();
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [capturedFrames]);
+
+  // Recompute derived values when ROI changes
+  useEffect(() => {
+    if (!bandData || imgW === 0) return;
+    if (!roi) {
+      // Restore full-image values
+      setStats(fullStats);
+      setMeanSpec(fullMeanSpec);
+      setIndexVals(fullIndexVals);
+      return;
+    }
+    const roiData = sliceBandDataToROI(bandData, roi, imgW);
+    const rs: BandStats[] = [];
+    const ms: Record<string, number> = {};
+    for (const [band, lum] of roiData) {
+      const s = computeFullStats(lum, band);
+      rs.push(s);
+      ms[band] = s.mean / 255;
+    }
+    const roiN = roi.w * roi.h;
+    const iv: Record<string, number> = {};
+    for (const idx of INDICES) {
+      if (!idx.requires.every((b) => roiData.has(b))) continue;
+      const arr = idx.compute(roiData, roiN);
+      let sum = 0;
+      for (let i = 0; i < arr.length; i++) sum += arr[i];
+      iv[idx.key] = roiN > 0 ? sum / roiN : 0;
+    }
+    setStats(rs);
+    setMeanSpec(ms);
+    setIndexVals(iv);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roi, bandData, imgW]);
 
   const availableIndices = useMemo(
     () => INDICES.filter((idx) => idx.requires.every((b) => bandData?.has(b) ?? false)),
@@ -937,10 +1084,40 @@ const SpectralAnalysisPage: React.FC = () => {
           {/* ── Left column ─────────────────────────────────────────────────── */}
           <div className="w-72 flex-shrink-0 bg-msi-bg overflow-y-auto flex flex-col divide-y divide-msi-border">
 
+            {/* ROI selector — band preview */}
+            <div className="p-3 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[9px] font-mono text-msi-muted uppercase tracking-widest">Region of Interest</span>
+                {roi ? (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[8px] font-mono text-msi-accent/70">ROI {roi.w}×{roi.h}px</span>
+                    <button onClick={clearROI} className="text-[9px] font-mono text-msi-muted hover:text-msi-red transition-colors" title="Clear ROI">×</button>
+                  </div>
+                ) : (
+                  <span className="text-[7px] font-mono text-msi-muted/40">drag to select</span>
+                )}
+              </div>
+              <BandPreviewCanvas
+                bandData={bandData}
+                imgW={imgW}
+                imgH={imgH}
+                containerRef={previewContainerRef}
+                overlayRef={roiOverlayRef}
+                onMouseDown={roiHandlers.onMouseDown}
+              />
+              {roi && (
+                <span className="text-[7px] font-mono text-msi-accent/60">
+                  Analysis scoped to ROI — all charts and indices below reflect selected region
+                </span>
+              )}
+            </div>
+
             {/* Spectral curve */}
             <div className="p-3 flex flex-col gap-2">
               <div className="flex items-center justify-between">
-                <span className="text-[9px] font-mono text-msi-muted uppercase tracking-widest">Spectral Curve</span>
+                <span className="text-[9px] font-mono text-msi-muted uppercase tracking-widest">
+                  Spectral Curve{roi ? ' (ROI)' : ''}
+                </span>
                 <span className="text-[7px] font-mono text-msi-muted/40">mean ± IQR</span>
               </div>
               <SpectralCurveChart stats={stats} history={history} />

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import type { CameraDeviceDTO, CapturedFrameDTO } from '../../shared/types/camera.types';
 
+export interface CropRect { x: number; y: number; w: number; h: number; }
+
 interface CameraStore {
   devices: CameraDeviceDTO[];
   selectedDeviceId: string | null;
@@ -17,9 +19,9 @@ interface CameraStore {
   stopStream: () => void;
   /** Register the live <video> element so pipeline can capture regardless of active page */
   registerVideoEl: (el: HTMLVideoElement | null) => void;
-  captureFrame: (videoEl: HTMLVideoElement, band: string, wavelengthNm: number) => Promise<CapturedFrameDTO | null>;
+  captureFrame: (videoEl: HTMLVideoElement, band: string, wavelengthNm: number, roi?: CropRect) => Promise<CapturedFrameDTO | null>;
   /** Capture from the registered video element */
-  captureCurrentFrame: (band: string, wavelengthNm: number) => Promise<CapturedFrameDTO | null>;
+  captureCurrentFrame: (band: string, wavelengthNm: number, roi?: CropRect) => Promise<CapturedFrameDTO | null>;
   saveFrame: (dataUrl: string, band: string) => Promise<void>;
   clearFrames: () => void;
 }
@@ -107,21 +109,27 @@ export const useCameraStore = create<CameraStore>((set, get) => ({
     set({ stream: null, isStreaming: false });
   },
 
-  captureCurrentFrame: async (band, wavelengthNm) => {
+  captureCurrentFrame: async (band, wavelengthNm, roi?) => {
     const { videoEl, captureFrame } = get();
     if (!videoEl) return null;
-    return captureFrame(videoEl, band, wavelengthNm);
+    return captureFrame(videoEl, band, wavelengthNm, roi);
   },
 
-  captureFrame: async (videoEl, band, wavelengthNm) => {
-    const w = videoEl.videoWidth;
-    const h = videoEl.videoHeight;
-    if (!w || !h) return null;
+  captureFrame: async (videoEl, band, wavelengthNm, roi?) => {
+    const vw = videoEl.videoWidth;
+    const vh = videoEl.videoHeight;
+    if (!vw || !vh) return null;
+
+    // If a ROI is provided, crop to it; otherwise use the full frame
+    const cx = roi ? Math.max(0, roi.x) : 0;
+    const cy = roi ? Math.max(0, roi.y) : 0;
+    const cw = roi ? Math.min(roi.w, vw - cx) : vw;
+    const ch = roi ? Math.min(roi.h, vh - cy) : vh;
 
     const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    canvas.getContext('2d')!.drawImage(videoEl, 0, 0, w, h);
+    canvas.width  = cw;
+    canvas.height = ch;
+    canvas.getContext('2d')!.drawImage(videoEl, cx, cy, cw, ch, 0, 0, cw, ch);
     const dataUrl = canvas.toDataURL('image/png');
 
     const frame: CapturedFrameDTO = {
@@ -129,8 +137,8 @@ export const useCameraStore = create<CameraStore>((set, get) => ({
       wavelengthNm,
       dataUrl,
       timestamp: Date.now(),
-      width: w,
-      height: h,
+      width: cw,
+      height: ch,
     };
 
     set((state) => ({

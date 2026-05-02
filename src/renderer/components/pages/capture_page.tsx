@@ -5,6 +5,7 @@ import { useRobotStore } from '../../stores/robot.store';
 import Badge from '../atoms/badge';
 import Button from '../atoms/button';
 import PipelineStepRow from '../molecules/pipeline_step_row';
+import { useROI } from '../../hooks/use_roi';
 
 // ── Shared primitives ──────────────────────────────────────────────────────
 
@@ -82,9 +83,69 @@ const BandDotRow: React.FC<BandDotRowProps> = ({ name, nm, color, active, captur
 // ── Main CapturePage ───────────────────────────────────────────────────────
 
 const CapturePage: React.FC = () => {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef    = useRef<HTMLVideoElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const overlayRef      = useRef<HTMLCanvasElement>(null);
+  const pathOverlayRef  = useRef<HTMLCanvasElement>(null);
   const [pendingAddress, setPendingAddress] = React.useState('');
   const [monoMode, setMonoMode] = useState(false);
+  const [videoDims, setVideoDims] = useState({ w: 0, h: 0 });
+
+  // Zoom + pan state
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [pan,       setPan]       = useState({ x: 0, y: 0 });   // pixels, video-space
+  const [spaceHeld, setSpaceHeld] = useState(false);
+
+  // Refs for pan drag (no re-render during drag)
+  const panDragRef  = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
+  const panStateRef = useRef({ x: 0, y: 0 });
+  panStateRef.current = pan;
+  const zoomRef = useRef(1);
+  zoomRef.current = zoomLevel;
+
+  // ── Tool mode + pathway state ─────────────────────────────────────────────
+  type ToolMode = 'roi' | 'path';
+
+  // Waypoint: where the user clicked (nx, ny in 0..1 of the viewport).
+  // The error for each waypoint is simply (nx − 0.5, ny − 0.5) — the pixel
+  // offset from the crosshair centre. The robot rotates by that delta,
+  // waits for the move to settle, then advances.
+  interface Waypoint {
+    nx: number;
+    ny: number;
+  }
+
+  const [toolMode,    setToolMode]    = useState<ToolMode>('roi');
+  const [pathPoints,  setPathPoints]  = useState<Waypoint[]>([]);
+  const pathRunningRef  = useRef(false);
+  const [pathRunning,   setPathRunning]  = useState(false);
+  const [pathWpIndex,   setPathWpIndex]  = useState(0);
+  const pathRafRef      = useRef(0);
+  const pathWpRef       = useRef(0);
+  const pathPointsRef   = useRef<Waypoint[]>([]);
+  pathPointsRef.current = pathPoints;
+
+  // ── Robotic tracking state ────────────────────────────────────────────────
+  const [tracking,    setTracking]    = useState(false);
+  const [trackError,  setTrackError]  = useState<{ x: number; y: number } | null>(null); // −1..+1
+  const trackingRef   = useRef(false);   // read inside rAF loop without stale closure
+  const trackRafRef   = useRef(0);
+  const trackCanvas   = useRef<HTMLCanvasElement | null>(null);   // off-screen 64×36 scratch pad
+  // Last sent angles — throttle BLE writes (one per axis per TRACK_INTERVAL ms)
+  const trackAnglesRef = useRef<[number, number, number, number]>([90, 90, 90, 90]);
+  const lastSendRef    = useRef(0);
+  const TRACK_INTERVAL = 120; // ms between servo commands
+  const TRACK_GAIN     = 35;  // degrees of correction per unit error (error is −1..+1)
+  const DEAD_ZONE      = 0.04; // ignore errors smaller than 4% of half-frame
+
+  // ROI selection — roi is in video-pixel space when videoDims are set
+  const { roi: captureROI, displayRoi, handlers: roiHandlers, clearROI } = useROI(
+    viewportRef,
+    videoDims.w,
+    videoDims.h,
+    undefined,
+    overlayRef,
+  );
 
   // Camera
   const {
@@ -100,6 +161,7 @@ const CapturePage: React.FC = () => {
     connected: bleConnected, address: bleAddress,
     scannedDevices, isScanning,
     scan, connect, disconnect,
+    sendServo, servoAngles: liveAngles,
     subscribeToEvents: subscribeRobotEvents,
   } = useRobotStore();
 
@@ -130,6 +192,15 @@ const CapturePage: React.FC = () => {
     if (videoRef.current) videoRef.current.srcObject = stream;
   }, [stream]);
 
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    const onLoaded = () => setVideoDims({ w: vid.videoWidth, h: vid.videoHeight });
+    vid.addEventListener('loadedmetadata', onLoaded);
+    if (vid.videoWidth) setVideoDims({ w: vid.videoWidth, h: vid.videoHeight });
+    return () => vid.removeEventListener('loadedmetadata', onLoaded);
+  }, [stream]);
+
   useEffect(() => () => stopStream(), [stopStream]);
 
   useEffect(() => {
@@ -137,16 +208,105 @@ const CapturePage: React.FC = () => {
     return cleanup;
   }, [subscribeRobotEvents]);
 
+  // Keep a ref to the latest ROI so the pipeline callback always sees the current value
+  const captureROIRef = useRef(captureROI);
+  captureROIRef.current = captureROI;
+
   // Pipeline: capture frame on each STEP_READY
   useEffect(() => {
     const cleanup = subscribePipelineEvents(async (band: string) => {
       const meta = BAND_META.find((b) => b.name === band);
-      const frame = await captureCurrentFrame(band, meta?.nm ?? 0);
+      const frame = await captureCurrentFrame(band, meta?.nm ?? 0, captureROIRef.current ?? undefined);
       if (frame) await saveFrame(frame.dataUrl, band);
       window.electronAPI.pipelineStepCaptured();
     });
     return cleanup;
   }, [captureCurrentFrame, saveFrame, subscribePipelineEvents]);
+
+  // ── Robotic tracking loop ─────────────────────────────────────────────
+
+  const stopTracking = useCallback(() => {
+    trackingRef.current = false;
+    setTracking(false);
+    setTrackError(null);
+    cancelAnimationFrame(trackRafRef.current);
+  }, []);
+
+  const startTracking = useCallback(() => {
+    if (!videoRef.current || !bleConnected) return;
+    // Clone live angles as baseline
+    trackAnglesRef.current = [...liveAngles] as [number, number, number, number];
+    trackingRef.current = true;
+    lastSendRef.current = 0;
+    setTracking(true);
+
+    // Ensure off-screen scratch canvas exists
+    if (!trackCanvas.current) {
+      trackCanvas.current = document.createElement('canvas');
+      trackCanvas.current.width  = 64;
+      trackCanvas.current.height = 36;
+    }
+    const W = trackCanvas.current.width;
+    const H = trackCanvas.current.height;
+    const ctx = trackCanvas.current.getContext('2d', { willReadFrequently: true })!;
+
+    const loop = () => {
+      if (!trackingRef.current) return;
+      trackRafRef.current = requestAnimationFrame(loop);
+
+      const vid = videoRef.current;
+      if (!vid || vid.readyState < 2) return;
+
+      // Sample video into small scratch canvas
+      ctx.drawImage(vid, 0, 0, W, H);
+      const { data } = ctx.getImageData(0, 0, W, H);
+
+      // Brightness-weighted centroid
+      let sumX = 0, sumY = 0, sumW = 0;
+      for (let py = 0; py < H; py++) {
+        for (let px = 0; px < W; px++) {
+          const i = (py * W + px) * 4;
+          const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          sumX += px * lum;
+          sumY += py * lum;
+          sumW += lum;
+        }
+      }
+      if (sumW < 1) return;
+      // Normalised error: −1 (left/top) .. +1 (right/bottom)
+      const ex = ((sumX / sumW) / W - 0.5) * 2;
+      const ey = ((sumY / sumW) / H - 0.5) * 2;
+      setTrackError({ x: ex, y: ey });
+
+      // Throttle BLE writes
+      const now = performance.now();
+      if (now - lastSendRef.current < TRACK_INTERVAL) return;
+      lastSendRef.current = now;
+
+      const angles = trackAnglesRef.current;
+
+      // Servo 0 — base rotation, corrects horizontal error
+      if (Math.abs(ex) > DEAD_ZONE) {
+        angles[0] = Math.max(0, Math.min(180, angles[0] - ex * TRACK_GAIN));
+        sendServo(0, Math.round(angles[0]));
+      }
+      // Servo 2 — payload rotation, corrects vertical error (tilt)
+      if (Math.abs(ey) > DEAD_ZONE) {
+        angles[2] = Math.max(0, Math.min(180, angles[2] - ey * TRACK_GAIN));
+        sendServo(2, Math.round(angles[2]));
+      }
+    };
+
+    trackRafRef.current = requestAnimationFrame(loop);
+  }, [bleConnected, liveAngles, sendServo]);
+
+  // Stop tracking when BLE disconnects or stream stops
+  useEffect(() => {
+    if ((!bleConnected || !isStreaming) && trackingRef.current) stopTracking();
+  }, [bleConnected, isStreaming, stopTracking]);
+
+  // Cleanup on unmount
+  useEffect(() => () => { trackingRef.current = false; cancelAnimationFrame(trackRafRef.current); }, []);
 
   // ── Derived ───────────────────────────────────────────────────────────
 
@@ -159,9 +319,251 @@ const CapturePage: React.FC = () => {
 
   const handleCapture = useCallback(async () => {
     if (!videoRef.current) return;
-    const frame = await captureFrame(videoRef.current, 'manual', 0);
+    const frame = await captureFrame(videoRef.current, 'manual', 0, captureROI ?? undefined);
     if (frame) await saveFrame(frame.dataUrl, 'manual');
-  }, [captureFrame, saveFrame]);
+  }, [captureFrame, saveFrame, captureROI]);
+
+  // Clamp pan so the video never slides fully off-screen
+  const clampPan = useCallback((x: number, y: number, zoom: number) => {
+    const el = viewportRef.current;
+    if (!el) return { x, y };
+    const maxX = (el.clientWidth  / 2) * (zoom - 1);
+    const maxY = (el.clientHeight / 2) * (zoom - 1);
+    return { x: Math.max(-maxX, Math.min(maxX, x)), y: Math.max(-maxY, Math.min(maxY, y)) };
+  }, []);
+
+  // Wheel zoom — native listener so we can preventDefault (passive:false)
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const handler = (e: WheelEvent) => {
+      e.preventDefault();
+      setZoomLevel((prev) => {
+        const next = Math.max(1, Math.min(8, prev * (e.deltaY < 0 ? 1.12 : 0.9)));
+        // When zooming back to 1:1, reset pan
+        if (next === 1) setPan({ x: 0, y: 0 });
+        else setPan((p) => clampPan(p.x, p.y, next));
+        return next;
+      });
+    };
+    el.addEventListener('wheel', handler, { passive: false });
+    return () => el.removeEventListener('wheel', handler);
+  }, [clampPan]);
+
+  // Space key — toggle pan mode
+  useEffect(() => {
+    const onDown = (e: KeyboardEvent) => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); setSpaceHeld(true);  } };
+    const onUp   = (e: KeyboardEvent) => { if (e.code === 'Space')               { e.preventDefault(); setSpaceHeld(false); } };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup',   onUp);
+    return () => { window.removeEventListener('keydown', onDown); window.removeEventListener('keyup', onUp); };
+  }, []);
+
+  // Pan drag — native listeners to avoid React synthetic event overhead
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const onMouseDown = (e: MouseEvent) => {
+      // Middle-click always pans; left-click pans only when Space is held
+      if (e.button !== 1 && !(e.button === 0 && spaceHeld)) return;
+      e.preventDefault();
+      panDragRef.current = {
+        startX:  e.clientX,
+        startY:  e.clientY,
+        originX: panStateRef.current.x,
+        originY: panStateRef.current.y,
+      };
+
+      const onMove = (ev: MouseEvent) => {
+        const d = panDragRef.current;
+        if (!d) return;
+        const raw = { x: d.originX + ev.clientX - d.startX, y: d.originY + ev.clientY - d.startY };
+        const clamped = clampPan(raw.x, raw.y, zoomRef.current);
+        setPan(clamped);
+      };
+      const onUp = () => {
+        panDragRef.current = null;
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup',   onUp);
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup',   onUp);
+    };
+
+    el.addEventListener('mousedown', onMouseDown);
+    return () => el.removeEventListener('mousedown', onMouseDown);
+  // Re-register when spaceHeld changes so the closure sees the latest value
+  }, [spaceHeld, clampPan]);
+
+  // ROI overlay is managed by useROI via overlayRef — no manual draw needed
+
+  // ── Path overlay draw ─────────────────────────────────────────────────
+
+  const drawPath = useCallback((pts: { nx: number; ny: number; pw?: number; ph?: number }[], activeWp: number) => {
+    const canvas = pathOverlayRef.current;
+    if (!canvas) return;
+    const W = canvas.offsetWidth;
+    const H = canvas.offsetHeight;
+    if (W <= 0 || H <= 0) return;
+    if (canvas.width !== W)  canvas.width  = W;
+    if (canvas.height !== H) canvas.height = H;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, W, H);
+    if (pts.length === 0) return;
+
+    const px = (p: { nx: number }) => p.nx * W;
+    const py = (p: { ny: number }) => p.ny * H;
+
+    // Path line
+    ctx.beginPath();
+    ctx.moveTo(px(pts[0]), py(pts[0]));
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(px(pts[i]), py(pts[i]));
+    ctx.strokeStyle = 'rgba(251,191,36,0.7)';  // amber
+    ctx.lineWidth   = 1.5;
+    ctx.setLineDash([6, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Waypoint dots
+    pts.forEach((p, i) => {
+      const done = pathRunningRef.current && i < activeWp;
+      const cur  = pathRunningRef.current && i === activeWp;
+      ctx.beginPath();
+      ctx.arc(px(p), py(p), cur ? 7 : 5, 0, Math.PI * 2);
+      ctx.fillStyle   = done ? 'rgba(34,197,94,0.7)' : cur ? 'rgba(251,191,36,1)' : 'rgba(251,191,36,0.5)';
+      ctx.strokeStyle = done ? '#22c55e' : '#fbbf24';
+      ctx.lineWidth   = 1.5;
+      ctx.fill();
+      ctx.stroke();
+
+      // Index label
+      ctx.fillStyle   = '#fff';
+      ctx.font        = 'bold 8px monospace';
+      ctx.textAlign   = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(i + 1), px(p), py(p));
+    });
+
+    // Arrow heads between consecutive points
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const ax = px(pts[i]),   ay = py(pts[i]);
+      const bx = px(pts[i+1]), by = py(pts[i+1]);
+      const mx = (ax + bx) / 2, my = (ay + by) / 2;
+      const angle = Math.atan2(by - ay, bx - ax);
+      const hs = 6;
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-hs, -hs / 2);
+      ctx.lineTo(-hs,  hs / 2);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(251,191,36,0.8)';
+      ctx.fill();
+      ctx.restore();
+    }
+  }, []);
+
+  // Redraw path whenever points or active waypoint change
+  useEffect(() => {
+    drawPath(pathPoints, pathWpIndex);
+  }, [pathPoints, pathWpIndex, drawPath]);
+
+  // ── Path click handler ────────────────────────────────────────────────
+  // Registra o ponto clicado (nx, ny em 0..1). O erro de cada waypoint é
+  // (nx − 0.5, ny − 0.5): o quanto o alvo está deslocado do centro (+).
+
+  const handlePathClick = useCallback((e: React.MouseEvent) => {
+    if (toolMode !== 'path' || pathRunning) return;
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button, a, select, input')) return;
+    const el = viewportRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / rect.width;
+    const ny = (e.clientY - rect.top)  / rect.height;
+    setPathPoints((prev) => [...prev, { nx, ny }]);
+  }, [toolMode, pathRunning]);
+
+  const clearPath = useCallback(() => {
+    setPathPoints([]);
+    setPathWpIndex(0);
+    pathWpRef.current = 0;
+  }, []);
+
+  // ── Path execution — geometria pura ──────────────────────────────────
+  // Para cada waypoint:
+  //   erro_x = nx − 0.5   (positivo → alvo está à direita do centro)
+  //   erro_y = ny − 0.5   (positivo → alvo está abaixo do centro)
+  // Converte erro em delta de ângulo (graus por unidade de erro).
+  // Envia os novos ângulos ao robô e aguarda SETTLE_MS para o movimento
+  // físico completar antes de avançar ao próximo waypoint.
+
+  const PATH_DEG_PER_UNIT = 60;   // graus de correção por unidade de erro (−0.5..+0.5)
+  const SETTLE_MS         = 800;  // ms de espera após enviar o comando (movimento físico)
+
+  const stopPathRun = useCallback(() => {
+    pathRunningRef.current = false;
+    setPathRunning(false);
+    clearTimeout(pathRafRef.current);
+    drawPath(pathPointsRef.current, -1);
+  }, [drawPath]);
+
+  const startPathRun = useCallback(() => {
+    const pts = pathPointsRef.current;
+    if (pts.length < 1 || !bleConnected) return;
+
+    pathRunningRef.current = true;
+    pathWpRef.current      = 0;
+    setPathRunning(true);
+    setPathWpIndex(0);
+    trackAnglesRef.current = [...liveAngles] as [number, number, number, number];
+
+    // Executa waypoints sequencialmente com async/await — sem rAF loop
+    (async () => {
+      for (let wi = 0; wi < pathPointsRef.current.length; wi++) {
+        if (!pathRunningRef.current) break;
+
+        pathWpRef.current = wi;
+        setPathWpIndex(wi);
+
+        const wp = pathPointsRef.current[wi];
+
+        // Erro: distância do clique ao centro (+)
+        const ex = wp.nx - 0.5;   // positivo → alvo à direita → servo 0 gira para direita
+        const ey = wp.ny - 0.5;   // positivo → alvo abaixo   → servo 2 inclina para baixo
+
+        const angles = trackAnglesRef.current;
+
+        // Aplica correção — servo 0: pan horizontal, servo 2: tilt vertical
+        if (Math.abs(ex) > DEAD_ZONE) {
+          angles[0] = Math.max(0, Math.min(180, angles[0] + ex * PATH_DEG_PER_UNIT));
+          await sendServo(0, Math.round(angles[0]));
+        }
+        if (Math.abs(ey) > DEAD_ZONE) {
+          angles[2] = Math.max(0, Math.min(180, angles[2] + ey * PATH_DEG_PER_UNIT));
+          await sendServo(2, Math.round(angles[2]));
+        }
+
+        // Aguarda o robô chegar fisicamente na posição
+        await new Promise<void>((res) => {
+          pathRafRef.current = window.setTimeout(res, SETTLE_MS) as unknown as number;
+        });
+      }
+
+      if (pathRunningRef.current) stopPathRun();
+    })();
+  }, [bleConnected, liveAngles, sendServo, stopPathRun]);
+
+  // Stop path run on disconnect / stream stop
+  useEffect(() => {
+    if ((!bleConnected || !isStreaming) && pathRunningRef.current) stopPathRun();
+  }, [bleConnected, isStreaming, stopPathRun]);
+
+  // Cleanup path on unmount
+  useEffect(() => () => { pathRunningRef.current = false; clearTimeout(pathRafRef.current); }, []);
 
   // ─────────────────────────────────────────────────────────────────────
   return (
@@ -264,28 +666,169 @@ const CapturePage: React.FC = () => {
 
         {/* Tool sidebar */}
         <div className="w-10 bg-msi-surface border-r border-msi-border flex flex-col items-center pt-3 gap-2 shrink-0">
-          {[
-            <svg key="sel"  width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>,
-            <svg key="crop" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><polyline points="6 2 6 6 2 6"/><polyline points="18 2 18 6 22 6"/><polyline points="6 22 6 18 2 18"/><polyline points="18 22 18 18 22 18"/></svg>,
-            <svg key="map"  width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/></svg>,
-            <svg key="tag"  width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>,
-          ].map((icon, i) => (
-            <button key={i} className="w-8 h-8 flex items-center justify-center rounded text-msi-muted hover:text-msi-text hover:bg-msi-card transition-colors">
-              {icon}
+          {/* ROI tool */}
+          <button
+            onClick={() => setToolMode('roi')}
+            className={`w-8 h-8 flex items-center justify-center rounded transition-colors ${
+              toolMode === 'roi' ? 'text-msi-accent bg-msi-accent/10' : 'text-msi-muted hover:text-msi-text hover:bg-msi-card'
+            }`}
+            title="ROI selection — drag to draw"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <rect x="3" y="3" width="18" height="18" rx="1" strokeDasharray="4 2"/>
+            </svg>
+          </button>
+
+          {/* Path tool */}
+          <button
+            onClick={() => { setToolMode('path'); }}
+            className={`w-8 h-8 flex items-center justify-center rounded transition-colors ${
+              toolMode === 'path' ? 'text-msi-amber bg-msi-amber/10' : 'text-msi-muted hover:text-msi-text hover:bg-msi-card'
+            }`}
+            title="Path tool — click to add waypoints"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <circle cx="5"  cy="19" r="2"/>
+              <circle cx="12" cy="5"  r="2"/>
+              <circle cx="19" cy="14" r="2"/>
+              <polyline points="7,17 11,7" strokeDasharray="3 2"/>
+              <polyline points="13,7 17,12" strokeDasharray="3 2"/>
+            </svg>
+          </button>
+
+          {/* Clear active tool data */}
+          {toolMode === 'roi' && displayRoi && (
+            <button
+              onClick={clearROI}
+              className="w-8 h-8 flex items-center justify-center rounded text-msi-muted hover:text-msi-red hover:bg-msi-red/10 transition-colors"
+              title="Clear ROI"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
             </button>
-          ))}
+          )}
+          {toolMode === 'path' && pathPoints.length > 0 && (
+            <button
+              onClick={() => { clearPath(); }}
+              className="w-8 h-8 flex items-center justify-center rounded text-msi-muted hover:text-msi-red hover:bg-msi-red/10 transition-colors"
+              title="Clear path"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+          )}
+
+          {/* Undo last waypoint */}
+          {toolMode === 'path' && pathPoints.length > 0 && !pathRunning && (
+            <button
+              onClick={() => setPathPoints((p) => p.slice(0, -1))}
+              className="w-8 h-8 flex items-center justify-center rounded text-msi-muted hover:text-msi-text hover:bg-msi-card transition-colors"
+              title="Undo last waypoint"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="9 14 4 9 9 4"/>
+                <path d="M20 20v-7a4 4 0 0 0-4-4H4"/>
+              </svg>
+            </button>
+          )}
         </div>
 
         {/* ── Camera viewport ──────────────────────────────────── */}
-        <div className="flex-1 relative bg-black overflow-hidden">
+        <div
+          ref={viewportRef}
+          className="flex-1 relative bg-black overflow-hidden"
+          onMouseDown={spaceHeld ? undefined : toolMode === 'roi' ? roiHandlers.onMouseDown : undefined}
+          onClick={toolMode === 'path' && !spaceHeld ? handlePathClick : undefined}
+          style={{ cursor: spaceHeld ? (panDragRef.current ? 'grabbing' : 'grab') : toolMode === 'path' ? 'crosshair' : 'crosshair' }}
+        >
           <video
             ref={videoRef}
             autoPlay
             playsInline
             muted
-            className="w-full h-full object-contain transition-all duration-200"
-            style={monoMode ? { filter: 'grayscale(1) contrast(1.1)' } : undefined}
+            className="w-full h-full object-contain"
+            style={{
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoomLevel})`,
+              transformOrigin: 'center center',
+              transition: panDragRef.current ? 'none' : 'transform 0.06s ease-out',
+              filter: monoMode ? 'grayscale(1) contrast(1.1)' : undefined,
+            }}
           />
+
+          {/* ROI overlay canvas */}
+          <canvas
+            ref={overlayRef}
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            style={{ zIndex: 10 }}
+          />
+
+          {/* Path overlay canvas */}
+          <canvas
+            ref={pathOverlayRef}
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            style={{ zIndex: 11 }}
+          />
+
+          {/* Center crosshair */}
+          {isStreaming && (
+            <div
+              className="absolute inset-0 flex items-center justify-center pointer-events-none"
+              style={{ zIndex: 15 }}
+            >
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" style={{ opacity: 0.7 }}>
+                <line x1="10" y1="2" x2="10" y2="8"  stroke="white" strokeWidth="1.5" strokeLinecap="round"/>
+                <line x1="10" y1="12" x2="10" y2="18" stroke="white" strokeWidth="1.5" strokeLinecap="round"/>
+                <line x1="2"  y1="10" x2="8"  y2="10" stroke="white" strokeWidth="1.5" strokeLinecap="round"/>
+                <line x1="12" y1="10" x2="18" y2="10" stroke="white" strokeWidth="1.5" strokeLinecap="round"/>
+              </svg>
+            </div>
+          )}
+
+          {/* Zoom / pan badge */}
+          {(zoomLevel > 1.01 || pan.x !== 0 || pan.y !== 0) && (
+            <div className="absolute top-2 left-2 flex items-center gap-1.5 px-2 py-1 bg-black/70 border border-msi-border rounded-sm" style={{ zIndex: 20 }}>
+              <span className="text-[10px] font-mono text-msi-text">{zoomLevel.toFixed(1)}×</span>
+              {(pan.x !== 0 || pan.y !== 0) && (
+                <span className="text-[9px] font-mono text-msi-muted">
+                  {pan.x > 0 ? '+' : ''}{Math.round(pan.x)},{pan.y > 0 ? '+' : ''}{Math.round(pan.y)}
+                </span>
+              )}
+              <button
+                onClick={() => { setZoomLevel(1); setPan({ x: 0, y: 0 }); clearROI(); }}
+                className="text-[9px] font-mono text-msi-muted hover:text-msi-red transition-colors"
+                title="Reset zoom and pan"
+              >
+                Reset
+              </button>
+            </div>
+          )}
+
+          {/* ROI crop badge */}
+          {captureROI && toolMode === 'roi' && (
+            <div className="absolute top-2 right-2 flex items-center gap-1.5 px-2 py-1 bg-black/70 border border-orange-500/60 rounded-sm" style={{ zIndex: 20 }}>
+              <span className="w-1.5 h-1.5 rounded-full bg-orange-500 flex-shrink-0" />
+              <span className="text-[9px] font-mono text-orange-400">ROI {captureROI.w}×{captureROI.h}px — captures will be cropped</span>
+              <button onClick={clearROI} className="text-[9px] font-mono text-msi-muted hover:text-msi-red transition-colors ml-1">×</button>
+            </div>
+          )}
+
+          {/* Path mode hint */}
+          {toolMode === 'path' && !pathRunning && !spaceHeld && (
+            <div className="absolute bottom-14 left-1/2 -translate-x-1/2 px-2 py-1 bg-black/70 border border-msi-amber/40 rounded-sm pointer-events-none" style={{ zIndex: 20 }}>
+              <span className="text-[9px] font-mono text-msi-amber">
+                {pathPoints.length === 0 ? 'Click to place waypoints' : `${pathPoints.length} waypoint${pathPoints.length > 1 ? 's' : ''} — click to add more`}
+              </span>
+            </div>
+          )}
+
+          {/* Pan mode hint */}
+          {spaceHeld && (
+            <div className="absolute bottom-14 left-1/2 -translate-x-1/2 px-2 py-1 bg-black/70 border border-msi-border rounded-sm pointer-events-none" style={{ zIndex: 20 }}>
+              <span className="text-[9px] font-mono text-msi-muted">Pan mode — drag to move</span>
+            </div>
+          )}
 
           {/* No signal */}
           {!isStreaming && (
@@ -329,6 +872,52 @@ const CapturePage: React.FC = () => {
             </div>
           )}
 
+          {/* Path run HUD */}
+          {pathRunning && (
+            <div
+              className="absolute top-2 right-2 flex items-center gap-1.5 px-2 py-1 bg-black/70 border border-msi-amber/40 rounded-sm pointer-events-none"
+              style={{ zIndex: 21 }}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-msi-amber animate-pulse"/>
+              <span className="text-[9px] font-mono text-msi-amber uppercase tracking-wider">Path</span>
+              <span className="text-[8px] font-mono text-msi-muted">
+                {pathWpIndex + 1} / {pathPoints.length}
+              </span>
+            </div>
+          )}
+
+          {/* Tracking HUD — centroid error vector */}
+          {tracking && trackError && (
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{ zIndex: 16 }}
+            >
+              {/* Error arrow from center to centroid */}
+              <svg className="absolute inset-0 w-full h-full">
+                <defs>
+                  <marker id="arrowhead" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto">
+                    <path d="M0,0 L6,3 L0,6 Z" fill="#22c55e" opacity="0.85"/>
+                  </marker>
+                </defs>
+                <line
+                  x1="50%" y1="50%"
+                  x2={`${50 + trackError.x * 18}%`}
+                  y2={`${50 + trackError.y * 18}%`}
+                  stroke="#22c55e" strokeWidth="1.5" opacity="0.85"
+                  markerEnd="url(#arrowhead)"
+                />
+              </svg>
+              {/* Status pill */}
+              <div className="absolute top-2 right-2 flex items-center gap-1.5 px-2 py-1 bg-black/70 border border-msi-green/40 rounded-sm">
+                <span className="w-1.5 h-1.5 rounded-full bg-msi-green animate-pulse"/>
+                <span className="text-[9px] font-mono text-msi-green uppercase tracking-wider">Track</span>
+                <span className="text-[8px] font-mono text-msi-muted">
+                  S0:{Math.round(trackAnglesRef.current[0])}° S2:{Math.round(trackAnglesRef.current[2])}°
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Viewport bottom bar */}
           <div className="absolute bottom-0 inset-x-0 h-10 flex items-center justify-end px-4 gap-3 bg-gradient-to-t from-black/60 to-transparent">
             {isStreaming && (
@@ -352,6 +941,58 @@ const CapturePage: React.FC = () => {
 
                 {!isRunning && (
                   <>
+                    {/* Path run button — visible when path has waypoints */}
+                    {pathPoints.length > 0 && (
+                      <button
+                        onClick={pathRunning ? stopPathRun : startPathRun}
+                        disabled={!bleConnected}
+                        title={!bleConnected ? 'Connect robot first' : pathRunning ? 'Stop path' : `Run path (${pathPoints.length} waypoints)`}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-[10px] font-mono uppercase border transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${
+                          pathRunning
+                            ? 'bg-msi-amber/20 border-msi-amber text-msi-amber'
+                            : 'bg-msi-card/80 border-msi-border text-msi-muted hover:text-msi-text'
+                        }`}
+                      >
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          {pathRunning ? (
+                            <rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor" stroke="none"/>
+                          ) : (
+                            <>
+                              <circle cx="5"  cy="19" r="2"/>
+                              <circle cx="12" cy="5"  r="2"/>
+                              <circle cx="19" cy="14" r="2"/>
+                              <polyline points="7,17 11,7"/>
+                              <polyline points="13,7 17,12"/>
+                              <polygon points="19,14 23,12 19,18" fill="currentColor" stroke="none"/>
+                            </>
+                          )}
+                        </svg>
+                        {pathRunning ? `WP ${pathWpIndex + 1}/${pathPoints.length}` : `Run (${pathPoints.length})`}
+                      </button>
+                    )}
+
+                    {/* Robot track button */}
+                    <button
+                      onClick={tracking ? stopTracking : startTracking}
+                      disabled={!bleConnected}
+                      title={!bleConnected ? 'Connect robot first' : tracking ? 'Stop tracking' : 'Start robotic tracking'}
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-[10px] font-mono uppercase border transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${
+                        tracking
+                          ? 'bg-msi-green/20 border-msi-green text-msi-green'
+                          : 'bg-msi-card/80 border-msi-border text-msi-muted hover:text-msi-text'
+                      }`}
+                    >
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <circle cx="12" cy="12" r="9"/>
+                        <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>
+                        <line x1="12" y1="3"  x2="12" y2="6"/>
+                        <line x1="12" y1="18" x2="12" y2="21"/>
+                        <line x1="3"  y1="12" x2="6"  y2="12"/>
+                        <line x1="18" y1="12" x2="21" y2="12"/>
+                      </svg>
+                      {tracking ? 'Tracking' : 'Track'}
+                    </button>
+
                     <button
                       onClick={handleCapture}
                       className="flex items-center gap-1.5 px-3 py-1 bg-msi-card/80 border border-msi-border rounded-sm text-[11px] text-msi-text hover:bg-msi-accent hover:border-msi-accent hover:text-white transition-colors"
