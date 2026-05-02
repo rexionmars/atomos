@@ -7,6 +7,7 @@ import RobotPage from './components/pages/robot_page';
 import ChemicalAnalysisPage from './components/pages/chemical_analysis_page';
 import SpectralAnalysisPage from './components/pages/spectral_analysis_page';
 import AppliedAnalysisPage from './components/pages/applied_analysis_page';
+import SoilAnalysisPage from './components/pages/soil_analysis_page';
 
 const pageComponents: Record<ActivePage, React.FC> = {
   capture:  CapturePage,
@@ -15,6 +16,7 @@ const pageComponents: Record<ActivePage, React.FC> = {
   chemical: ChemicalAnalysisPage,
   spectral: SpectralAnalysisPage,
   applied:  AppliedAnalysisPage,
+  soil:     SoilAnalysisPage,
 };
 
 const App: React.FC = () => {
