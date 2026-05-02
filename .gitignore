@@ -4,3 +4,7 @@ dist/
 out/
 *.log
 .DS_Store
+
+# Trained ML models and dataset cache (too large for git)
+python/models/
+python/.ossl_cache/
