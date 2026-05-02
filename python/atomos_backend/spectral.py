@@ -1,0 +1,446 @@
+"""
+Core spectral analysis engine.
+All computations that were previously done in JS (spectral.ts / domain_models.ts)
+are implemented here with numpy for accuracy and speed.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import math
+from dataclasses import dataclass, field
+from typing import Literal
+
+import numpy as np
+from PIL import Image
+
+from .spectral_constants import BAND_ORDER, MATERIAL_SIGNATURES
+
+# ── Types ─────────────────────────────────────────────────────────────────────
+
+Spectrum = dict[str, float]  # band → reflectance 0-1
+
+
+# ── Image decoding ─────────────────────────────────────────────────────────────
+
+def decode_dataurl(data_url: str) -> np.ndarray:
+    """Decode a base64 PNG/JPEG dataUrl → float32 luminance array (H×W), 0–255."""
+    header, b64 = data_url.split(",", 1)
+    raw = base64.b64decode(b64)
+    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    arr = np.asarray(img, dtype=np.float32)
+    # BT.601 luminance
+    lum = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    return lum
+
+
+def extract_channel(data_url: str, channel: Literal["r", "g", "b", "lum"]) -> np.ndarray:
+    """Return a single float32 channel (H×W) from a dataUrl."""
+    header, b64 = data_url.split(",", 1)
+    raw = base64.b64decode(b64)
+    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    arr = np.asarray(img, dtype=np.float32)
+    if channel == "r":   return arr[:, :, 0]
+    if channel == "g":   return arr[:, :, 1]
+    if channel == "b":   return arr[:, :, 2]
+    return 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+
+
+# ── Calibration ───────────────────────────────────────────────────────────────
+
+def calibrate(
+    raw: np.ndarray,
+    dark: np.ndarray | None = None,
+    white: np.ndarray | None = None,
+) -> np.ndarray:
+    """
+    Full calibration pipeline:
+      1. Dark-current subtraction
+      2. White-reference normalisation  (Beer-Lambert: R = I_c / I_white × 255)
+      3. Flat-field gain correction     (gain clamped [0.5, 2.0])
+    """
+    data = raw.copy()
+
+    if dark is not None:
+        data = np.maximum(0.0, data - dark)
+
+    if white is not None:
+        # White-reference normalisation
+        mean_white = white.mean()
+        min_white = max(10.0, mean_white * 0.1)
+        safe_white = np.maximum(white, min_white)
+        data = np.minimum(255.0, (data / safe_white) * 255.0)
+
+        # Flat-field gain
+        gain = np.clip(mean_white / safe_white, 0.5, 2.0)
+        data = np.minimum(255.0, data * gain)
+
+    return data
+
+
+def snv_normalize(spectrum: Spectrum) -> Spectrum:
+    """Standard Normal Variate — removes multiplicative scatter."""
+    vals = np.array(list(spectrum.values()), dtype=np.float64)
+    mean = vals.mean()
+    std = vals.std() or 1.0
+    return {k: float((v - mean) / std) for k, v in spectrum.items()}
+
+
+def to_absorbance(spectrum: Spectrum) -> Spectrum:
+    """Beer–Lambert: A(λ) = -log(R(λ)). Input: reflectance 0-1."""
+    return {k: float(-math.log(max(v, 1e-6))) for k, v in spectrum.items()}
+
+
+# ── Band statistics ────────────────────────────────────────────────────────────
+
+@dataclass
+class BandStats:
+    band: str
+    mean: float
+    median: float
+    stddev: float
+    p25: float
+    p75: float
+    min: float
+    max: float
+    histogram: list[float]   # 32 bins, normalised 0-1
+
+
+def compute_band_stats(lum: np.ndarray, band: str, bins: int = 32) -> BandStats:
+    flat = lum.ravel()
+    hist, _ = np.histogram(flat, bins=bins, range=(0, 255))
+    norm_hist = hist / (hist.max() or 1)
+    return BandStats(
+        band=band,
+        mean=float(flat.mean()),
+        median=float(np.median(flat)),
+        stddev=float(flat.std()),
+        p25=float(np.percentile(flat, 25)),
+        p75=float(np.percentile(flat, 75)),
+        min=float(flat.min()),
+        max=float(flat.max()),
+        histogram=norm_hist.tolist(),
+    )
+
+
+# ── Spectral indices ───────────────────────────────────────────────────────────
+
+def _ndiff(a: float, b: float) -> float:
+    return (a - b) / (a + b) if (a + b) > 0 else 0.0
+
+def _ratio(a: float, b: float) -> float:
+    return a / b if b > 0 else 0.0
+
+
+@dataclass
+class SpectralIndices:
+    ndvi:        float   # (IR-Red)/(IR+Red)
+    ndre:        float   # (IR-Green)/(IR+Green)  — nitrogen proxy
+    ci_green:    float   # IR/Green - 1           — chlorophyll index
+    ndwi:        float   # (Green-IR)/(Green+IR)  — water content
+    uv_vis:      float   # UV/Green               — UV fluorescence
+    blue_green:  float   # Blue/Green
+    red_blue:    float   # Red/Blue               — oxidation/ripeness
+    savi:        float   # Soil-adjusted vegetation
+    ri:          float   # Redness index (iron oxide)
+    uv_ir:       float   # (UV-IR)/(UV+IR)
+    mcari:       float   # Modified chlorophyll absorption ratio
+    nir_protein: float   # N-H overtone proxy (~850-910nm)
+    nir_fat:     float   # C-H overtone proxy (~928-940nm)
+    uv_ink:      float   # (UV-Blue)/(UV+Blue)    — forensic ink discriminator
+    wci:         float   # (Red-IR)/(Red+IR)      — O-H water index
+
+
+def compute_indices(s: Spectrum) -> SpectralIndices:
+    uv = s.get("UV", 0); b = s.get("Blue", 0)
+    g  = s.get("Green", 0); r = s.get("Red", 0)
+    ir = s.get("IR", 0)
+
+    savi_denom = ir + r + 0.5
+    mcari_r = r / g if g > 0 else 0
+    nir_vis = (g + r) / 2
+    nir_vis_denom = ir + nir_vis
+    fat_denom = r + g + 1e-4
+
+    return SpectralIndices(
+        ndvi        = _ndiff(ir, r),
+        ndre        = _ndiff(ir, g),
+        ci_green    = max(0.0, _ratio(ir, g) - 1),
+        ndwi        = _ndiff(g, ir),
+        uv_vis      = _ratio(uv, g),
+        blue_green  = _ratio(b, g),
+        red_blue    = _ratio(r, b),
+        savi        = 1.5 * (ir - r) / savi_denom if savi_denom else 0,
+        ri          = min(20.0, (r * r) / (b * g * g * g)) if (b * g * g * g) > 1e-6 else 0,
+        uv_ir       = _ndiff(uv, ir),
+        mcari       = ((g - r) - 0.2 * (g - b)) * mcari_r / 255,
+        nir_protein = (ir - nir_vis) / nir_vis_denom if nir_vis_denom > 0 else 0,
+        nir_fat     = min(3.0, ir / fat_denom) * 255 / 255,
+        uv_ink      = _ndiff(uv, b),
+        wci         = _ndiff(r, ir),
+    )
+
+
+# ── Functional group inference ────────────────────────────────────────────────
+
+@dataclass
+class FunctionalGroup:
+    name: str
+    formula: str
+    confidence: Literal["high", "medium", "low"]
+
+
+def infer_functional_groups(idx: SpectralIndices) -> list[FunctionalGroup]:
+    groups: list[FunctionalGroup] = []
+
+    # Chlorophyll / vegetation pigments
+    if idx.ndvi > 0.5 or idx.mcari > 0.3:
+        groups.append(FunctionalGroup("Chlorophyll-a", "C₅₅H₇₂MgN₄O₅", "high"))
+    elif idx.ndvi > 0.2:
+        groups.append(FunctionalGroup("Carotenoids / Chlorophyll-b", "C₄₀H₅₆ / C₅₅H₇₀MgN₄O₆", "medium"))
+
+    if idx.ci_green > 3:
+        groups.append(FunctionalGroup("Porphyrin ring (dense Chl)", "C₂₀H₁₄N₄", "medium"))
+
+    if idx.red_blue > 2:
+        groups.append(FunctionalGroup("Carotenoids / Xanthophylls", "C₄₀H₅₆O₂", "medium"))
+
+    # Water / O-H bonds
+    if idx.wci > 0.15 or idx.ndwi > 0.2:
+        groups.append(FunctionalGroup("Free water (O-H stretch)", "H₂O", "high"))
+    elif idx.wci > 0.05 or idx.ndwi > 0.05:
+        groups.append(FunctionalGroup("Bound water / hydroxyl groups", "-OH", "medium"))
+
+    # N-H bonds — proteins
+    if idx.nir_protein > 0.25:
+        groups.append(FunctionalGroup("Protein / N-H bonds (amide)", "-NH₂ / -CO-NH-", "high"))
+    elif idx.nir_protein > 0.12:
+        groups.append(FunctionalGroup("Peptide bonds (N-H overtone)", "-CO-NH-", "medium"))
+
+    # C-H bonds — lipids/fats
+    if idx.nir_fat > 2.0:
+        groups.append(FunctionalGroup("Lipids / Fatty acids (C-H)", "-CH₂-CH₂- (alkyl)", "high"))
+    elif idx.nir_fat > 1.2:
+        groups.append(FunctionalGroup("Aliphatic C-H bonds", "-CH₃ / -CH₂-", "medium"))
+
+    # UV fluorescence
+    if idx.uv_vis > 1.5:
+        groups.append(FunctionalGroup("Fluorescent aromatics", "Polycyclic aromatic", "high"))
+    elif idx.uv_vis > 0.8:
+        groups.append(FunctionalGroup("Optical brighteners", "Stilbene derivatives", "medium"))
+
+    # Forensic / document ink discrimination
+    if idx.uv_ink > 0.30:
+        groups.append(FunctionalGroup("Optical brightener / UV-ink", "Fluorescent dye (OB)", "high"))
+    elif idx.uv_ink < -0.30:
+        groups.append(FunctionalGroup("UV-absorbing ink", "Iron-gall / Carbon ink", "high"))
+
+    # Iron oxides
+    if idx.ri > 2:
+        groups.append(FunctionalGroup("Iron oxides", "Fe₂O₃ / Fe₃O₄", "high"))
+
+    # Humic / organic matter
+    if idx.blue_green < 0.8:
+        groups.append(FunctionalGroup("Humic acids", "Degraded organics (HA)", "medium"))
+
+    return groups
+
+
+# ── Material classification ───────────────────────────────────────────────────
+
+def cosine_similarity(a: list[float], b: list[float]) -> float:
+    va, vb = np.array(a), np.array(b)
+    denom = np.linalg.norm(va) * np.linalg.norm(vb)
+    return float(np.dot(va, vb) / denom) if denom > 0 else 0.0
+
+
+@dataclass
+class MaterialMatch:
+    name: str
+    score: float
+
+
+def classify_material(spectrum: Spectrum) -> list[MaterialMatch]:
+    order = [b for b in BAND_ORDER if b in spectrum]
+    vals  = [spectrum[b] for b in order]
+    results = []
+    for mat in MATERIAL_SIGNATURES:
+        mat_vec = [mat["sig"][BAND_ORDER.index(b)] for b in order]
+        results.append(MaterialMatch(name=mat["name"], score=cosine_similarity(vals, mat_vec)))
+    results.sort(key=lambda m: m.score, reverse=True)
+    return results
+
+
+# ── Domain-specific models ────────────────────────────────────────────────────
+
+SampleMode = Literal["soil", "meat", "vegetation", "forensic_document", "unknown"]
+
+
+def detect_sample_mode(spectrum: Spectrum) -> SampleMode:
+    uv = spectrum.get("UV", 0); b = spectrum.get("Blue", 0)
+    g  = spectrum.get("Green", 0); r = spectrum.get("Red", 0)
+    ir = spectrum.get("IR", 0)
+
+    ndvi    = _ndiff(ir, r)
+    uv_blue = uv / b if b > 0.01 else 0
+    vis_avg = (b + g + r) / 3
+
+    if vis_avg > 0.55 and ir > 0.55:
+        return "forensic_document"
+    if vis_avg < 0.12 and ir < 0.15 and uv < 0.15:
+        return "forensic_document"
+    if uv_blue > 1.4 and vis_avg > 0.4:
+        return "forensic_document"
+    if ndvi > 0.3:
+        return "vegetation"
+    if r > 0.3 and r > g * 1.3 and ir < 0.65:
+        return "meat"
+    if ir > 0.3 and r < 0.5:
+        return "soil"
+    return "unknown"
+
+
+@dataclass
+class SoilAnalysis:
+    organic_matter_proxy: float
+    moisture_index: float
+    redness_index: float
+    coloration_index: float
+    brightness_index: float
+    humic_index: float
+    tsavi: float
+    texture_class: str
+    # Estimated properties
+    organic_carbon_pct: float | None
+    moisture_pct: float | None
+    iron_oxide_rel: float
+    ph_estimate: float | None
+
+
+def analyze_soil(s: Spectrum) -> SoilAnalysis:
+    uv = s.get("UV", 0); b = s.get("Blue", 0)
+    g  = s.get("Green", 0); r = s.get("Red", 0)
+    ir = s.get("IR", 0)
+
+    om_proxy   = max(0.0, 1.0 - (b + g + r) / 3)
+    moisture   = _ndiff(g, ir)
+    ri_denom   = b * g ** 3
+    redness    = min(20.0, r ** 2 / ri_denom) if ri_denom > 1e-6 else 0.0
+    coloration = (r - b) / g if g > 0 else 0.0
+    brightness = math.sqrt((r**2 + g**2 + b**2) / 3)
+    humic      = min(5.0, uv / b) if b > 0.01 else 0.0
+    tsavi_d    = ir + r + 0.5
+    tsavi      = 1.5 * (ir - r) / tsavi_d if tsavi_d else 0.0
+
+    if brightness < 0.15 and moisture > 0.1:
+        texture = "Clay"
+    elif redness > 1.5:
+        texture = "Silty"
+    elif brightness > 0.45 and coloration < 0.2:
+        texture = "Sandy"
+    elif 0.2 < brightness < 0.45:
+        texture = "Loam"
+    else:
+        texture = "Unknown"
+
+    oc_pct  = max(0.0, min(15.0, om_proxy * 12 + humic * 0.5))
+    moi_pct = max(0.0, min(50.0, (moisture + 1) / 2 * 45))
+    fe_rel  = min(1.0, redness / 10)
+    ph      = max(4.0, min(8.0, 7.0 - fe_rel * 1.5 - om_proxy * 0.8))
+
+    return SoilAnalysis(
+        organic_matter_proxy=om_proxy, moisture_index=moisture,
+        redness_index=redness, coloration_index=coloration,
+        brightness_index=brightness, humic_index=humic,
+        tsavi=tsavi, texture_class=texture,
+        organic_carbon_pct=oc_pct, moisture_pct=moi_pct,
+        iron_oxide_rel=fe_rel, ph_estimate=ph,
+    )
+
+
+@dataclass
+class MeatAnalysis:
+    oxidation_index: float
+    water_proxy: float
+    fat_proxy: float
+    uv_fluorescence_index: float
+    browning_index: float
+    redness_proxy: float
+    protein_denatur_proxy: float
+    freshness_class: str
+    # Estimated properties
+    water_pct: float
+    fat_pct: float
+    freshness_pct: float
+    ph_estimate: float
+
+
+def analyze_meat(s: Spectrum) -> MeatAnalysis:
+    uv = s.get("UV", 0); b = s.get("Blue", 0)
+    g  = s.get("Green", 0); r = s.get("Red", 0)
+    ir = s.get("IR", 0)
+
+    oxidation = min(6.0, r / b) if b > 0.01 else 0.0
+    water     = max(0.0, 1.0 - ir)
+    fat       = min(3.0, ir / (r + g + 1e-4))
+    uvf       = min(5.0, uv / r) if r > 0.01 else 0.0
+    browning  = (r - g) / (r + g) if (r + g) > 0 else 0.0
+    redness   = 100 * (r - g) / (r + g + b + 1e-4)
+    gi_denom  = g + ir
+    prot_den  = (g - ir) / gi_denom if gi_denom > 0 else 0.0
+
+    if oxidation < 1.8 and uvf < 1.2 and prot_den < 0.1:
+        freshness_class = "Fresh"
+    elif oxidation < 2.8 and uvf < 2.0:
+        freshness_class = "Moderate"
+    else:
+        freshness_class = "Degraded"
+
+    water_pct   = max(55.0, min(80.0, water * 80))
+    fat_pct     = max(0.0,  min(30.0, (fat - 0.5) * 15 + (1 - water) * 10))
+    fresh_pct   = max(0.0,  min(100.0, 100 - oxidation * 15 - uvf * 10 - prot_den * 20))
+    ph          = max(5.4,  min(6.8, 5.5 + oxidation * 0.15 + prot_den * 0.5))
+
+    return MeatAnalysis(
+        oxidation_index=oxidation, water_proxy=water, fat_proxy=fat,
+        uv_fluorescence_index=uvf, browning_index=browning,
+        redness_proxy=redness, protein_denatur_proxy=prot_den,
+        freshness_class=freshness_class,
+        water_pct=water_pct, fat_pct=fat_pct,
+        freshness_pct=fresh_pct, ph_estimate=ph,
+    )
+
+
+# ── PCA (2-band, for scatter axes) ───────────────────────────────────────────
+
+def pca_2d(points: list[tuple[float, float]]) -> dict:
+    """Returns principal axis angle (radians) and variance for a point cloud."""
+    if len(points) < 2:
+        return {"angle": 0.0, "variance": [0.0, 0.0]}
+    pts = np.array(points, dtype=np.float64)
+    centered = pts - pts.mean(axis=0)
+    cov = np.cov(centered.T)
+    eigenvalues, eigenvectors = np.linalg.eigh(cov)
+    idx = np.argsort(eigenvalues)[::-1]
+    eigenvalues = eigenvalues[idx]
+    eigenvectors = eigenvectors[:, idx]
+    angle = float(np.arctan2(eigenvectors[1, 0], eigenvectors[0, 0]))
+    return {
+        "angle": angle,
+        "variance": [float(max(0, eigenvalues[0])), float(max(0, eigenvalues[1]))],
+    }
+
+
+# ── ROI mean spectrum ─────────────────────────────────────────────────────────
+
+def roi_mean_spectrum(
+    band_arrays: dict[str, np.ndarray],
+    x: int, y: int, w: int, h: int,
+) -> Spectrum:
+    """Mean normalised reflectance (0-1) per band inside an image-space ROI."""
+    result: Spectrum = {}
+    for band, arr in band_arrays.items():
+        roi = arr[y: y + h, x: x + w]
+        result[band] = float(roi.mean()) / 255.0 if roi.size > 0 else 0.0
+    return result

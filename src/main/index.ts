@@ -1,6 +1,7 @@
 import { app, BrowserWindow, session } from 'electron';
 import { registerAllHandlers } from './ipc/register';
 import { initBleManager } from './ble/ble_manager';
+import { startPythonServer } from './python/python_server';
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
@@ -36,6 +37,7 @@ function createWindow(): void {
 
 app.on('ready', () => {
   registerAllHandlers();
+  startPythonServer();
   createWindow();
 });
 

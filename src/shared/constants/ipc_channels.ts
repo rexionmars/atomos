@@ -34,6 +34,15 @@ export const IPC_CHANNELS = {
   APP_SELECT_DIRECTORY: 'app:select-directory',
   APP_SAVE_FILE_DIALOG: 'app:save-file-dialog',
   APP_OPEN_FILE_DIALOG: 'app:open-file-dialog',
+
+  // Python analysis backend
+  PY_HEALTH:          'py:health',
+  PY_ANALYSE_SESSION: 'py:analyse-session',
+  PY_ANALYSE_SPECTRUM:'py:analyse-spectrum',
+  PY_ANALYSE_BANDSTATS:'py:analyse-band-stats',
+  PY_ANALYSE_ROI:     'py:analyse-roi',
+  PY_ANALYSE_PCA:     'py:analyse-pca',
+  PY_STATUS:          'py:status',
 } as const;
 
 export type IpcChannel = typeof IPC_CHANNELS[keyof typeof IPC_CHANNELS];

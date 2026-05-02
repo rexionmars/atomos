@@ -1,6 +1,7 @@
 import type { BleDeviceDTO, BleStatusDTO, LedName, PipelineProgressDTO, PipelineStepDTO } from '../../shared/types/ble.types';
 import type { RobotStatusDTO, ServoIndex } from '../../shared/types/robot.types';
 import type { SaveFramePayload } from '../../main/ipc/camera.handlers';
+import type { PyFrame, PyROI, PyAnalyseSessionPayload } from '../../preload/index';
 
 export {};
 
@@ -48,6 +49,15 @@ declare global {
       onPipelineProgress: (cb: (progress: PipelineProgressDTO) => void) => () => void;
       onPipelineStepReady: (cb: (info: { band: string }) => void) => () => void;
       onPipelineComplete: (cb: (result: { cancelled: boolean; error?: string }) => void) => () => void;
+
+      // Python analysis backend
+      pyStatus: () => Promise<{ ready: boolean }>;
+      pyHealth: () => Promise<{ status: string; version: string } | { error: string }>;
+      pyAnalyseSession: (payload: PyAnalyseSessionPayload) => Promise<unknown>;
+      pyAnalyseSpectrum: (spectrum: Record<string, number>) => Promise<unknown>;
+      pyAnalyseBandStats: (payload: { frames: PyFrame[] }) => Promise<unknown>;
+      pyAnalyseROI: (payload: PyAnalyseSessionPayload) => Promise<unknown>;
+      pyAnalysePCA: (points: [number, number][]) => Promise<unknown>;
     };
   }
 }

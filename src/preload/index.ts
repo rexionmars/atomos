@@ -1,5 +1,19 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC_CHANNELS } from '../shared/constants/ipc_channels';
+
+// ── Python backend request types (kept here to avoid renderer→main type leaks) ──
+export interface PyFrame {
+  band: string;
+  data_url: string;
+  wavelength_nm?: number;
+}
+export interface PyROI { x: number; y: number; w: number; h: number; }
+export interface PyAnalyseSessionPayload {
+  frames: PyFrame[];
+  roi?: PyROI;
+  dark_frame?: PyFrame;
+  white_frame?: PyFrame;
+}
 import type { BleConnectPayload, BleDeviceDTO, BleStatusDTO, LedName, PipelineProgressDTO, PipelineStepDTO } from '../shared/types/ble.types';
 import type { RobotStatusDTO, ServoIndex, SetServoPayload } from '../shared/types/robot.types';
 import type { SaveFramePayload } from '../main/ipc/camera.handlers';
@@ -103,6 +117,28 @@ const electronAPI = {
     ipcRenderer.on(IPC_CHANNELS.PIPELINE_COMPLETE, handler);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.PIPELINE_COMPLETE, handler);
   },
+
+  // ── Python analysis backend ──────────────────────────────────────────────
+  pyStatus: (): Promise<{ ready: boolean }> =>
+    ipcRenderer.invoke(IPC_CHANNELS.PY_STATUS),
+
+  pyHealth: (): Promise<{ status: string; version: string } | { error: string }> =>
+    ipcRenderer.invoke(IPC_CHANNELS.PY_HEALTH),
+
+  pyAnalyseSession: (payload: PyAnalyseSessionPayload): Promise<unknown> =>
+    ipcRenderer.invoke(IPC_CHANNELS.PY_ANALYSE_SESSION, payload),
+
+  pyAnalyseSpectrum: (spectrum: Record<string, number>): Promise<unknown> =>
+    ipcRenderer.invoke(IPC_CHANNELS.PY_ANALYSE_SPECTRUM, { spectrum }),
+
+  pyAnalyseBandStats: (payload: { frames: PyFrame[] }): Promise<unknown> =>
+    ipcRenderer.invoke(IPC_CHANNELS.PY_ANALYSE_BANDSTATS, payload),
+
+  pyAnalyseROI: (payload: PyAnalyseSessionPayload): Promise<unknown> =>
+    ipcRenderer.invoke(IPC_CHANNELS.PY_ANALYSE_ROI, payload),
+
+  pyAnalysePCA: (points: [number, number][]): Promise<unknown> =>
+    ipcRenderer.invoke(IPC_CHANNELS.PY_ANALYSE_PCA, { points }),
 };
 
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);
