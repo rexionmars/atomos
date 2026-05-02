@@ -45,8 +45,17 @@ export interface PySoil {
   redness_index: number; coloration_index: number;
   brightness_index: number; humic_index: number;
   tsavi: number; texture_class: string;
-  organic_carbon_pct: number | null; moisture_pct: number | null;
-  iron_oxide_rel: number; ph_estimate: number | null;
+  // Estimated properties (PLS model or heuristic fallback)
+  organic_carbon_pct: number | null;
+  total_carbon_pct:   number | null;
+  clay_pct:           number | null;
+  sand_pct:           number | null;
+  moisture_pct:       number | null;
+  iron_oxide_rel: number;
+  ph_estimate: number | null;
+  // PLS model metadata
+  model_r2:      Record<string, number>;
+  pls_available: boolean;
 }
 
 export interface PyMeat {

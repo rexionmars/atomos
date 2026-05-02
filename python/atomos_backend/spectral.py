@@ -8,14 +8,70 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import math
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal
 
 import numpy as np
 from PIL import Image
 
 from .spectral_constants import BAND_ORDER, MATERIAL_SIGNATURES
+
+# ── PLS model registry ────────────────────────────────────────────────────────
+# Loaded once at import time; stays None if models/soil_manifest.json is absent.
+
+_MODELS_DIR   = Path(__file__).parent.parent / "models"
+_soil_models:  dict[str, object] = {}   # property_name → fitted sklearn Pipeline
+_soil_metrics: dict[str, dict]   = {}   # property_name → {r2_cv, rmse_cv, y_mean, y_std}
+_MSI_BAND_ORDER = ["UV", "Blue", "Green", "Red", "IR"]  # order expected by PLS input
+
+
+def _load_soil_models() -> None:
+    """Load all soil PLS pipelines from models/soil_*.joblib if available."""
+    manifest_path = _MODELS_DIR / "soil_manifest.json"
+    if not manifest_path.exists():
+        return
+    try:
+        import joblib
+        manifest = json.loads(manifest_path.read_text())
+        for m in manifest.get("models", []):
+            target = m["target"]
+            model_path = _MODELS_DIR / f"soil_{target}.joblib"
+            if model_path.exists():
+                data = joblib.load(model_path)
+                _soil_models[target]  = data["pipeline"]
+                _soil_metrics[target] = data["metrics"]
+    except Exception:
+        pass  # models are optional — heuristics remain as fallback
+
+
+_load_soil_models()
+
+
+def _spectrum_to_pls_input(s: "Spectrum") -> np.ndarray | None:
+    """Convert a Spectrum dict → (1×5) SNV-normalised float32 array for PLS."""
+    vals = np.array([s.get(b, 0.0) for b in _MSI_BAND_ORDER], dtype=np.float32)
+    if vals.sum() == 0:
+        return None
+    # SNV: zero-mean, unit-std per sample
+    mu  = vals.mean()
+    sig = vals.std() + 1e-10
+    return ((vals - mu) / sig).reshape(1, -1)
+
+
+def _pls_predict(target: str, X: np.ndarray) -> tuple[float, float] | None:
+    """
+    Run a loaded PLS pipeline.
+    Returns (predicted_value, r2_cv) or None if model not available.
+    """
+    pipe = _soil_models.get(target)
+    if pipe is None:
+        return None
+    val = float(pipe.predict(X)[0])
+    r2  = _soil_metrics[target]["r2_cv"]
+    return val, r2
 
 # ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -311,11 +367,17 @@ class SoilAnalysis:
     humic_index: float
     tsavi: float
     texture_class: str
-    # Estimated properties
+    # Estimated properties (PLS model when available, heuristic fallback)
     organic_carbon_pct: float | None
-    moisture_pct: float | None
+    total_carbon_pct:   float | None
+    clay_pct:           float | None
+    sand_pct:           float | None
+    moisture_pct:       float | None
     iron_oxide_rel: float
     ph_estimate: float | None
+    # Model confidence flags (r2_cv of the PLS model, None = heuristic)
+    model_r2: dict[str, float] = field(default_factory=dict)
+    pls_available: bool = False
 
 
 def analyze_soil(s: Spectrum) -> SoilAnalysis:
@@ -323,6 +385,7 @@ def analyze_soil(s: Spectrum) -> SoilAnalysis:
     g  = s.get("Green", 0); r = s.get("Red", 0)
     ir = s.get("IR", 0)
 
+    # ── Spectral indices (always computed) ────────────────────────────────────
     om_proxy   = max(0.0, 1.0 - (b + g + r) / 3)
     moisture   = _ndiff(g, ir)
     ri_denom   = b * g ** 3
@@ -344,18 +407,47 @@ def analyze_soil(s: Spectrum) -> SoilAnalysis:
     else:
         texture = "Unknown"
 
-    oc_pct  = max(0.0, min(15.0, om_proxy * 12 + humic * 0.5))
-    moi_pct = max(0.0, min(50.0, (moisture + 1) / 2 * 45))
-    fe_rel  = min(1.0, redness / 10)
-    ph      = max(4.0, min(8.0, 7.0 - fe_rel * 1.5 - om_proxy * 0.8))
+    fe_rel = min(1.0, redness / 10)
+
+    # ── PLS model predictions ─────────────────────────────────────────────────
+    X = _spectrum_to_pls_input(s)
+    model_r2: dict[str, float] = {}
+    pls_available = bool(_soil_models) and X is not None
+
+    def pls(target: str, lo: float, hi: float) -> float | None:
+        """Predict, clamp to physical range, record r2."""
+        if X is None:
+            return None
+        res = _pls_predict(target, X)
+        if res is None:
+            return None
+        val, r2 = res
+        model_r2[target] = r2
+        return float(np.clip(val, lo, hi))
+
+    oc_pct_pls    = pls("organic_carbon_pct", 0.0,  60.0)
+    tc_pct_pls    = pls("total_carbon_pct",   0.0,  60.0)
+    clay_pls      = pls("clay_pct",           0.0, 100.0)
+    sand_pls      = pls("sand_pct",           0.0, 100.0)
+    ph_pls        = pls("ph",                 3.5,   9.5)
+
+    # ── Heuristic fallbacks (used when PLS not available) ─────────────────────
+    oc_pct   = oc_pct_pls  if oc_pct_pls  is not None else max(0.0, min(15.0, om_proxy * 12 + humic * 0.5))
+    tc_pct   = tc_pct_pls  if tc_pct_pls  is not None else oc_pct * 1.1
+    clay_pct = clay_pls    if clay_pls    is not None else None
+    sand_pct = sand_pls    if sand_pls    is not None else None
+    moi_pct  = max(0.0, min(50.0, (moisture + 1) / 2 * 45))
+    ph       = ph_pls      if ph_pls      is not None else max(4.0, min(8.0, 7.0 - fe_rel * 1.5 - om_proxy * 0.8))
 
     return SoilAnalysis(
         organic_matter_proxy=om_proxy, moisture_index=moisture,
         redness_index=redness, coloration_index=coloration,
         brightness_index=brightness, humic_index=humic,
         tsavi=tsavi, texture_class=texture,
-        organic_carbon_pct=oc_pct, moisture_pct=moi_pct,
-        iron_oxide_rel=fe_rel, ph_estimate=ph,
+        organic_carbon_pct=oc_pct, total_carbon_pct=tc_pct,
+        clay_pct=clay_pct, sand_pct=sand_pct,
+        moisture_pct=moi_pct, iron_oxide_rel=fe_rel, ph_estimate=ph,
+        model_r2=model_r2, pls_available=pls_available,
     )
 
 

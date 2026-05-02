@@ -132,10 +132,17 @@ class SoilOut(BaseModel):
     humic_index: float
     tsavi: float
     texture_class: str
+    # Estimated properties
     organic_carbon_pct: float | None
-    moisture_pct: float | None
+    total_carbon_pct:   float | None = None
+    clay_pct:           float | None = None
+    sand_pct:           float | None = None
+    moisture_pct:       float | None
     iron_oxide_rel: float
     ph_estimate: float | None
+    # PLS model metadata
+    model_r2:      dict[str, float] = {}
+    pls_available: bool = False
 
 
 class MeatOut(BaseModel):
@@ -232,7 +239,8 @@ def _build_full_response(
         return MaterialMatchOut(**m.__dict__)
 
     def _soil(s: SoilAnalysis) -> SoilOut:
-        return SoilOut(**s.__dict__)
+        from dataclasses import asdict
+        return SoilOut(**asdict(s))
 
     def _meat(m: MeatAnalysis) -> MeatOut:
         return MeatOut(**m.__dict__)
@@ -320,7 +328,8 @@ async def analyse_spectrum(req: AnalyseSpectrumRequest):
     def _idx(i: SpectralIndices) -> SpectralIndicesOut:
         return SpectralIndicesOut(**i.__dict__)
     def _soil(s_: SoilAnalysis) -> SoilOut:
-        return SoilOut(**s_.__dict__)
+        from dataclasses import asdict
+        return SoilOut(**asdict(s_))
     def _meat(m: MeatAnalysis) -> MeatOut:
         return MeatOut(**m.__dict__)
 
