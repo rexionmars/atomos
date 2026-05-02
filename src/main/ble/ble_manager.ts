@@ -89,7 +89,13 @@ export class BleManager {
   }
 
   async connect(address: string): Promise<void> {
-    if (this.peripheral && this.peripheral.id === address) return;
+    if (this.peripheral && this.peripheral.id === address && this.peripheral.state === 'connected') return;
+
+    // Disconnect any stale peripheral before attempting a new connection.
+    if (this.peripheral) {
+      await this.peripheral.disconnectAsync().catch(() => {});
+      this.peripheral = null;
+    }
 
     await noble.stopScanningAsync().catch(() => {});
     const peripheral = await this.findAndConnect(address);
@@ -227,7 +233,9 @@ export class BleManager {
         clearTimeout(timeout);
         await noble.stopScanningAsync().catch(() => {});
         try {
-          await p.connectAsync();
+          if (p.state !== 'connected') {
+            await p.connectAsync();
+          }
           resolve(p);
         } catch (err) {
           reject(err);
