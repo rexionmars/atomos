@@ -9,6 +9,126 @@ import {
 } from '../../utils/spectral';
 import { useROI } from '../../hooks/use_roi';
 
+// ── Export helpers ────────────────────────────────────────────────────────────
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a   = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function exportSoilCSV(soil: PySoil, spectrum: Record<string, number> | null, modelR2: Record<string, number>) {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const rows: string[][] = [
+    ['Property', 'Value', 'Unit', 'R2_CV', 'Source'],
+    ['organic_carbon_pct', String(soil.organic_carbon_pct ?? ''), '%', String(modelR2['organic_carbon_pct'] ?? ''), soil.pls_available ? 'PLS/OSSL' : 'heuristic'],
+    ['total_carbon_pct',   String(soil.total_carbon_pct   ?? ''), '%', String(modelR2['total_carbon_pct']   ?? ''), soil.pls_available ? 'PLS/OSSL' : 'heuristic'],
+    ['clay_pct',           String(soil.clay_pct           ?? ''), '%', String(modelR2['clay_pct']           ?? ''), soil.pls_available ? 'PLS/OSSL' : 'heuristic'],
+    ['sand_pct',           String(soil.sand_pct           ?? ''), '%', String(modelR2['sand_pct']           ?? ''), soil.pls_available ? 'PLS/OSSL' : 'heuristic'],
+    ['ph_estimate',        String(soil.ph_estimate        ?? ''), '',  String(modelR2['ph']                 ?? ''), soil.pls_available ? 'PLS/OSSL' : 'heuristic'],
+    ['moisture_index',     String(soil.moisture_index),           '',  '', 'spectral'],
+    ['iron_oxide_rel',     String(soil.iron_oxide_rel),           '',  '', 'spectral'],
+    ['redness_index',      String(soil.redness_index),            '',  '', 'spectral'],
+    ['organic_matter_proxy', String(soil.organic_matter_proxy),   '',  '', 'spectral'],
+    ['brightness_index',   String(soil.brightness_index),         '',  '', 'spectral'],
+    ['coloration_index',   String(soil.coloration_index),         '',  '', 'spectral'],
+    ['humic_index',        String(soil.humic_index),              '',  '', 'spectral'],
+    ['tsavi',              String(soil.tsavi),                    '',  '', 'spectral'],
+    ['texture_class',      soil.texture_class,                    '',  '', 'spectral'],
+    ['pls_available',      String(soil.pls_available),            '',  '', ''],
+    ['', '', '', '', ''],
+    ['Band', 'Reflectance_pct', '', '', ''],
+    ...Object.entries(spectrum ?? {}).map(([b, v]) => [b, String((v * 100).toFixed(3)), '%', '', '']),
+  ];
+  const csv = rows.map((r) => r.join(',')).join('\n');
+  downloadBlob(new Blob([csv], { type: 'text/csv' }), `soil_analysis_${ts}.csv`);
+}
+
+async function exportSoilPNG(
+  radarRef: React.RefObject<HTMLCanvasElement>,
+  indexCanvasRefs: React.RefObject<HTMLCanvasElement>[],
+  indexLabels: string[],
+  soil: PySoil | null,
+) {
+  const PAD = 16, COL = 3, TITLE_H = 28, CELL_W = 200, CELL_H = 160, LABEL_H = 18;
+  const radarSize = radarRef.current ? radarRef.current.width : 0;
+
+  const maps = indexCanvasRefs
+    .map((r, i) => ({ canvas: r.current, label: indexLabels[i] }))
+    .filter((m) => m.canvas !== null);
+
+  const rows    = Math.ceil(maps.length / COL);
+  const totalW  = PAD + (radarSize > 0 ? radarSize + PAD : 0) + COL * (CELL_W + PAD);
+  const mapsH   = rows * (CELL_H + LABEL_H + PAD);
+  const totalH  = TITLE_H + PAD + Math.max(radarSize + PAD, mapsH) + PAD;
+
+  const out  = document.createElement('canvas');
+  out.width  = totalW;
+  out.height = totalH;
+  const ctx  = out.getContext('2d')!;
+
+  // Background
+  ctx.fillStyle = '#0d1117';
+  ctx.fillRect(0, 0, totalW, totalH);
+
+  // Title bar
+  ctx.fillStyle = '#f59e0b';
+  ctx.font      = 'bold 13px monospace';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SOIL ANALYSIS — Atomos MSI', PAD, TITLE_H / 2);
+
+  const ts = new Date().toLocaleString();
+  ctx.fillStyle = '#64748b';
+  ctx.font      = '10px monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(ts, totalW - PAD, TITLE_H / 2);
+  ctx.textAlign = 'left';
+
+  let curY = TITLE_H + PAD;
+
+  // Radar
+  if (radarRef.current && radarSize > 0) {
+    ctx.drawImage(radarRef.current, PAD, curY, radarSize, radarSize);
+    if (soil) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font      = '9px monospace';
+      ctx.textBaseline = 'top';
+      const lines = [
+        `OC: ${soil.organic_carbon_pct?.toFixed(1) ?? '—'}%`,
+        `TC: ${soil.total_carbon_pct?.toFixed(1) ?? '—'}%`,
+        `pH: ${soil.ph_estimate?.toFixed(1) ?? '—'}`,
+        `Clay: ${soil.clay_pct?.toFixed(1) ?? '—'}%`,
+        `Sand: ${soil.sand_pct?.toFixed(1) ?? '—'}%`,
+        `Fe: ${(soil.iron_oxide_rel * 100).toFixed(0)}%`,
+        `Texture: ${soil.texture_class}`,
+        soil.pls_available ? '● PLS/OSSL active' : '○ heuristic mode',
+      ];
+      lines.forEach((l, i) => ctx.fillText(l, PAD, curY + radarSize + 6 + i * 11));
+    }
+  }
+
+  // Index maps grid
+  const mapsOffX = PAD + (radarSize > 0 ? radarSize + PAD : 0);
+  maps.forEach(({ canvas, label }, i) => {
+    const col = i % COL, row = Math.floor(i / COL);
+    const x   = mapsOffX + col * (CELL_W + PAD);
+    const y   = curY + row * (CELL_H + LABEL_H + PAD);
+    ctx.drawImage(canvas!, x, y, CELL_W, CELL_H);
+    ctx.fillStyle    = '#94a3b8';
+    ctx.font         = '8px monospace';
+    ctx.textBaseline = 'top';
+    ctx.fillText(label, x, y + CELL_H + 4);
+  });
+
+  out.toBlob((blob) => {
+    if (blob) {
+      const ts2 = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      downloadBlob(blob, `soil_analysis_${ts2}.png`);
+    }
+  }, 'image/png');
+}
+
 // ── Palette ───────────────────────────────────────────────────────────────────
 
 const SOIL_AMBER  = '#f59e0b';
@@ -214,8 +334,9 @@ const SoilScorecard: React.FC<{ soil: PySoil; modelR2: Record<string, number> }>
 );
 
 // Soil radar chart
-const SoilRadar: React.FC<{ soil: PySoil }> = ({ soil }) => {
-  const ref = useRef<HTMLCanvasElement>(null);
+const SoilRadar: React.FC<{ soil: PySoil; canvasRef?: React.RefObject<HTMLCanvasElement> }> = ({ soil, canvasRef }) => {
+  const internalRef = useRef<HTMLCanvasElement>(null);
+  const ref = canvasRef ?? internalRef;
   const S   = 180;
 
   const axes = useMemo(() => [
@@ -336,8 +457,10 @@ const SoilIndexMap: React.FC<{
   label: string;
   colorLo: string;
   colorHi: string;
-}> = ({ bandData, imgW, imgH, indexKey, label, colorLo, colorHi }) => {
-  const ref = useRef<HTMLCanvasElement>(null);
+  canvasRef?: React.RefObject<HTMLCanvasElement>;
+}> = ({ bandData, imgW, imgH, indexKey, label, colorLo, colorHi, canvasRef }) => {
+  const internalRef = useRef<HTMLCanvasElement>(null);
+  const ref = canvasRef ?? internalRef;
 
   const hexToRgb = (hex: string): [number,number,number] => {
     const v = parseInt(hex.replace('#',''), 16);
@@ -403,13 +526,19 @@ const SoilAnalysisPage: React.FC = () => {
   const { capturedFrames } = useCameraStore();
   const { analyse, result, loading, error, ready } = usePythonAnalysis();
 
-  const [bandData, setBandData] = useState<BandData | null>(null);
-  const [imgW,     setImgW]     = useState(0);
-  const [imgH,     setImgH]     = useState(0);
-  const [spectrum, setSpectrum] = useState<Record<string, number> | null>(null);
+  const [bandData,     setBandData]     = useState<BandData | null>(null);
+  const [imgW,         setImgW]         = useState(0);
+  const [imgH,         setImgH]         = useState(0);
+  const [spectrum,     setSpectrum]     = useState<Record<string, number> | null>(null);
+  const [exportMenu,   setExportMenu]   = useState(false);
+  const [exporting,    setExporting]    = useState(false);
 
   const previewRef    = useRef<HTMLDivElement>(null);
   const roiOverlayRef = useRef<HTMLCanvasElement>(null);
+  const radarCanvasRef = useRef<HTMLCanvasElement>(null);
+  const indexCanvasRefs = useRef<React.RefObject<HTMLCanvasElement>[]>(
+    SOIL_INDEX_MAPS.map(() => React.createRef<HTMLCanvasElement>()),
+  );
 
   const { roi, handlers: roiHandlers, clearROI } = useROI(
     previewRef, imgW, imgH, undefined, roiOverlayRef,
@@ -462,14 +591,40 @@ const SoilAnalysisPage: React.FC = () => {
     }
   }, [roi, bandData, imgW]);
 
+  // Determine which soil data to show: PLS result or local heuristic via spectrum
+  const soil: PySoil | null = result?.soil ?? null;
+  const modelR2 = soil?.model_r2 ?? {};
+
+  // Close export menu on outside click
+  useEffect(() => {
+    if (!exportMenu) return;
+    const close = () => setExportMenu(false);
+    window.addEventListener('click', close, { once: true });
+    return () => window.removeEventListener('click', close);
+  }, [exportMenu]);
+
   const handleAnalyse = useCallback(async () => {
     if (capturedFrames.length === 0) return;
     await analyse({ frames: capturedFrames, roi: roi ?? undefined });
   }, [capturedFrames, roi, analyse]);
 
-  // Determine which soil data to show: PLS result or local heuristic via spectrum
-  const soil: PySoil | null = result?.soil ?? null;
-  const modelR2 = soil?.model_r2 ?? {};
+  const handleExportPNG = useCallback(async () => {
+    setExporting(true); setExportMenu(false);
+    try {
+      await exportSoilPNG(
+        radarCanvasRef,
+        indexCanvasRefs.current,
+        SOIL_INDEX_MAPS.map((m) => m.label),
+        soil,
+      );
+    } finally { setExporting(false); }
+  }, [soil]);
+
+  const handleExportCSV = useCallback(() => {
+    if (!soil) return;
+    setExportMenu(false);
+    exportSoilCSV(soil, spectrum, modelR2);
+  }, [soil, spectrum, modelR2]);
   const hasSoilResult = soil !== null;
 
   const orderedFrames = BAND_ORDER
@@ -543,11 +698,63 @@ const SoilAnalysisPage: React.FC = () => {
           )}
         </div>
 
-        {/* Analyse button */}
+        {/* Analyse + Export buttons */}
         <div className="ml-auto bg-msi-bg px-4 py-2.5 flex items-center gap-2">
           {error && (
             <span className="text-[8px] font-mono text-red-400 max-w-[180px] truncate">{error}</span>
           )}
+
+          {/* Export dropdown */}
+          <div className="relative">
+            <button
+              onClick={() => setExportMenu((v) => !v)}
+              disabled={!hasSoilResult || exporting}
+              className="px-3 py-1.5 text-[9px] font-mono uppercase tracking-widest border border-msi-border text-msi-muted hover:border-msi-text hover:text-msi-text transition-colors disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1.5"
+            >
+              {exporting ? (
+                <span className="w-2 h-2 border border-msi-muted border-t-transparent rounded-full animate-spin" />
+              ) : (
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+              )}
+              Export
+              <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+            {exportMenu && (
+              <div className="absolute right-0 top-full mt-1 z-50 bg-msi-surface border border-msi-border rounded shadow-xl w-40 flex flex-col overflow-hidden">
+                <button
+                  onClick={handleExportPNG}
+                  className="flex items-center gap-2 px-3 py-2 text-[9px] font-mono text-msi-text hover:bg-msi-accent/15 hover:text-msi-accent transition-colors text-left"
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <rect x="3" y="3" width="18" height="18" rx="2"/>
+                    <circle cx="8.5" cy="8.5" r="1.5"/>
+                    <polyline points="21 15 16 10 5 21"/>
+                  </svg>
+                  PNG — Charts
+                </button>
+                <button
+                  onClick={handleExportCSV}
+                  className="flex items-center gap-2 px-3 py-2 text-[9px] font-mono text-msi-text hover:bg-msi-accent/15 hover:text-msi-accent transition-colors text-left"
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="14 2 14 8 20 8"/>
+                    <line x1="16" y1="13" x2="8" y2="13"/>
+                    <line x1="16" y1="17" x2="8" y2="17"/>
+                    <polyline points="10 9 9 9 8 9"/>
+                  </svg>
+                  CSV — Data
+                </button>
+              </div>
+            )}
+          </div>
+
           <button
             onClick={handleAnalyse}
             disabled={!ready || !hasFrames || loading}
@@ -619,7 +826,7 @@ const SoilAnalysisPage: React.FC = () => {
             <div className="p-3 flex flex-col gap-3">
               <span className="text-[9px] font-mono text-msi-muted uppercase tracking-widest">Soil Index Maps</span>
               <div className="grid grid-cols-2 gap-2">
-                {SOIL_INDEX_MAPS.map((m) => (
+                {SOIL_INDEX_MAPS.map((m, i) => (
                   <SoilIndexMap
                     key={m.key}
                     bandData={bandData}
@@ -629,6 +836,7 @@ const SoilAnalysisPage: React.FC = () => {
                     label={m.label}
                     colorLo={m.colorLo}
                     colorHi={m.colorHi}
+                    canvasRef={indexCanvasRefs.current[i]}
                   />
                 ))}
               </div>
@@ -652,7 +860,7 @@ const SoilAnalysisPage: React.FC = () => {
               <div className="flex flex-col gap-2 shrink-0 items-center">
                 <span className="text-[9px] font-mono text-msi-muted uppercase tracking-widest">Soil Profile</span>
                 {hasSoilResult ? (
-                  <SoilRadar soil={soil!} />
+                  <SoilRadar soil={soil!} canvasRef={radarCanvasRef} />
                 ) : (
                   <div className="w-44 h-44 rounded-full border border-msi-border flex items-center justify-center">
                     <span className="text-[8px] font-mono text-msi-muted/30 text-center px-4">
