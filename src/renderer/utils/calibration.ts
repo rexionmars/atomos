@@ -28,29 +28,36 @@ export function subtractDark(raw: Float32Array, dark: Float32Array): Float32Arra
 }
 
 // ── Step 2: white-reference normalization ─────────────────────────────────────
-// R(λ) = I_c(λ) / I_white(λ),  scaled to 0-255 output space
+// R(λ) = I_c(λ) / I_white(λ),  scaled to 0-255 output space.
+// Guard: only normalize pixels where the white reference exceeds 5% of full
+// scale (≥13 DN), avoiding division by near-zero for shadowed white-panel areas.
 
 export function normalizeWhite(corrected: Float32Array, white: Float32Array): Float32Array {
   const out = new Float32Array(corrected.length);
   for (let i = 0; i < corrected.length; i++) {
     const w = white[i];
-    out[i] = w > 1 ? Math.min(255, (corrected[i] / w) * 255) : corrected[i];
+    out[i] = w >= 13 ? Math.min(255, (corrected[i] / w) * 255) : corrected[i];
   }
   return out;
 }
 
 // ── Step 3: flat-field correction ─────────────────────────────────────────────
-// Corrects per-pixel sensor non-uniformity using mean of white frame.
-// gain(i) = mean_white / white(i)
+// Corrects per-pixel sensor non-uniformity using the mean of the white frame.
+// gain(i) = mean_white / white(i), clamped to [0.5, 2.0] to prevent outlier
+// pixels (dust, dead sensors) from amplifying noise excessively.
 
 export function flatField(data: Float32Array, white: Float32Array): Float32Array {
   const n = data.length;
   let sum = 0;
   for (let i = 0; i < n; i++) sum += white[i];
   const mean = sum / n;
-  const out  = new Float32Array(n);
+  // Require the white frame to have meaningful signal (> 10 DN) to avoid
+  // dividing by near-zero values from dark-corner vignetting.
+  const MIN_WHITE = Math.max(10, mean * 0.1);
+  const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const gain = white[i] > 0 ? mean / white[i] : 1;
+    const w    = Math.max(white[i], MIN_WHITE);
+    const gain = Math.min(2.0, Math.max(0.5, mean / w));
     out[i] = Math.min(255, data[i] * gain);
   }
   return out;

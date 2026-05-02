@@ -452,10 +452,11 @@ const AppliedAnalysisPage: React.FC = () => {
 
   // ── Mode badge colors ──────────────────────────────────────────────────────
   const modeBadge: Record<SampleMode, string> = {
-    soil: 'text-amber-400 bg-amber-400/10 border-amber-400/30',
-    meat: 'text-red-400 bg-red-400/10 border-red-400/30',
-    vegetation: 'text-green-400 bg-green-400/10 border-green-400/30',
-    unknown: 'text-msi-muted bg-msi-border border-msi-border',
+    soil:              'text-amber-400 bg-amber-400/10 border-amber-400/30',
+    meat:              'text-red-400 bg-red-400/10 border-red-400/30',
+    vegetation:        'text-green-400 bg-green-400/10 border-green-400/30',
+    forensic_document: 'text-violet-400 bg-violet-400/10 border-violet-400/30',
+    unknown:           'text-msi-muted bg-msi-border border-msi-border',
   };
 
   return (

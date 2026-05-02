@@ -111,12 +111,12 @@ export const INDICES: IndexDef[] = [
     key:      'ndre',
     name:     'Normalised Difference Red Edge',
     abbr:     'NDRE',
-    desc:     '(IR − Red) / (IR + Red). Sensitive to deep canopy chlorophyll.',
-    requires: ['IR', 'Red'],
+    desc:     '(IR − Green) / (IR + Green). Sensitive to deep canopy chlorophyll and nitrogen content.',
+    requires: ['IR', 'Green'],
     range:    [-1, 1],
     colorLow: '#1e3a5f',
     colorHigh:'#86efac',
-    compute:  (b, n) => ndiff(b.get('IR')!, b.get('Red')!, n),
+    compute:  (b, n) => ndiff(b.get('IR')!, b.get('Green')!, n),
   },
   {
     key:      'ci_green',
@@ -230,6 +230,86 @@ export const INDICES: IndexDef[] = [
     colorHigh:'#8b5cf6',
     compute:  (b, n) => ndiff(b.get('UV')!, b.get('IR')!, n),
   },
+  {
+    key:      'mcari',
+    name:     'Modified Chlorophyll Absorption Ratio Index',
+    abbr:     'MCARI',
+    desc:     '[(Green − Red) − 0.2 × (Green − Blue)] × (Green / Red). Sensitive to leaf chlorophyll concentration.',
+    requires: ['Green', 'Red', 'Blue'],
+    range:    [-2, 2],
+    colorLow: '#1c1917',
+    colorHigh:'#bbf7d0',
+    compute:  (b, n) => {
+      const g = b.get('Green')!; const r = b.get('Red')!; const bl = b.get('Blue')!;
+      const out = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const ratio_gr = r[i] > 0 ? g[i] / r[i] : 0;
+        out[i] = ((g[i] - r[i]) - 0.2 * (g[i] - bl[i])) * ratio_gr / 255;
+      }
+      return out;
+    },
+  },
+  {
+    key:      'nir_protein',
+    name:     'NIR Protein Proxy (N–H overtone)',
+    abbr:     'NIR-P',
+    desc:     '(IR − Green) / (IR + Red). Elevated IR with suppressed Red/Green indicates N–H bonds (protein, amide groups) absorbing at ~850–910nm.',
+    requires: ['IR', 'Green', 'Red'],
+    range:    [-1, 1],
+    colorLow: '#172554',
+    colorHigh:'#fde68a',
+    compute:  (b, n) => {
+      const ir = b.get('IR')!; const g = b.get('Green')!; const r = b.get('Red')!;
+      const out = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const num = ir[i] - (g[i] + r[i]) / 2;
+        const den = ir[i] + (g[i] + r[i]) / 2;
+        out[i] = den > 0 ? num / den : 0;
+      }
+      return out;
+    },
+  },
+  {
+    key:      'nir_fat',
+    name:     'NIR Fat / Lipid Proxy (C–H overtone)',
+    abbr:     'NIR-F',
+    desc:     'IR / (Red + Green). High flat-spectrum NIR relative to visible indicates C–H bonds in fatty acids (~928–940nm).',
+    requires: ['IR', 'Red', 'Green'],
+    range:    [0, 4],
+    colorLow: '#1c1917',
+    colorHigh:'#fbbf24',
+    compute:  (b, n) => {
+      const ir = b.get('IR')!; const r = b.get('Red')!; const g = b.get('Green')!;
+      const out = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const den = r[i] + g[i];
+        out[i] = den > 0 ? Math.min(4, (ir[i] / den) * 255) : 0;
+      }
+      return out;
+    },
+  },
+  {
+    key:      'uv_ink',
+    name:     'UV Ink / Fluorescence Discriminator',
+    abbr:     'UV-Ink',
+    desc:     '(UV − Blue) / (UV + Blue). Iron-gall and carbon inks absorb UV; fluorescent inks and optical brighteners reflect strongly. Used in forensic document analysis.',
+    requires: ['UV', 'Blue'],
+    range:    [-1, 1],
+    colorLow: '#1e1b4b',
+    colorHigh:'#fde68a',
+    compute:  (b, n) => ndiff(b.get('UV')!, b.get('Blue')!, n),
+  },
+  {
+    key:      'ndwi2',
+    name:     'Water Content Index (NIR–Red)',
+    abbr:     'WCI',
+    desc:     '(Red − IR) / (Red + IR). Sensitive to free water and O–H bonds (~970nm overtone). High values → wet/aqueous samples.',
+    requires: ['Red', 'IR'],
+    range:    [-1, 1],
+    colorLow: '#713f12',
+    colorHigh:'#7dd3fc',
+    compute:  (b, n) => ndiff(b.get('Red')!, b.get('IR')!, n),
+  },
 ];
 
 // ── Material spectral signatures ─────────────────────────────────────────────
@@ -241,18 +321,33 @@ export interface MaterialSig {
 }
 
 export const MATERIAL_SIGNATURES: MaterialSig[] = [
-  { name: 'Healthy Leaf',        desc: 'Chlorophyll absorption in Red+Blue, high IR',  sig: [0.05, 0.10, 0.35, 0.12, 0.85] },
-  { name: 'Stressed Vegetation', desc: 'Reduced IR, elevated Red (chlorophyll loss)',  sig: [0.06, 0.12, 0.30, 0.25, 0.55] },
-  { name: 'Dry/Senescent Leaf',  desc: 'Degraded chlorophyll, high Red, reduced IR',  sig: [0.08, 0.15, 0.32, 0.40, 0.45] },
-  { name: 'Bare Soil (Moist)',   desc: 'Gradual increase from UV to IR',              sig: [0.10, 0.15, 0.22, 0.28, 0.38] },
-  { name: 'Bare Soil (Dry)',     desc: 'High flat reflectance across all bands',       sig: [0.20, 0.28, 0.35, 0.42, 0.55] },
-  { name: 'Water / Wet Surface', desc: 'Low IR, moderate visible, absorbs IR strongly',sig: [0.08, 0.10, 0.14, 0.06, 0.02] },
-  { name: 'Plastic (White)',     desc: 'Uniformly high across all bands',              sig: [0.75, 0.80, 0.82, 0.83, 0.85] },
-  { name: 'Plastic (Black)',     desc: 'Uniformly low across all bands',               sig: [0.03, 0.04, 0.04, 0.04, 0.05] },
-  { name: 'Organic Dye/UV-F',   desc: 'High UV response (fluorescence)',              sig: [0.80, 0.30, 0.25, 0.20, 0.15] },
-  { name: 'Iron-Rich Soil',      desc: 'High Red, moderate Green, low UV',             sig: [0.08, 0.14, 0.30, 0.55, 0.60] },
-  { name: 'White Paper',         desc: 'Optical brightener: very high UV',             sig: [0.90, 0.85, 0.83, 0.82, 0.70] },
-  { name: 'Human Skin (Light)',  desc: 'High Red, moderate Green, low UV absorption',  sig: [0.12, 0.30, 0.50, 0.70, 0.75] },
+  // ── Vegetation ──────────────────────────────────────────────────────────────
+  { name: 'Healthy Leaf',        desc: 'Chlorophyll absorption in Red+Blue, high IR reflectance (leaf cell structure)', sig: [0.05, 0.10, 0.35, 0.12, 0.85] },
+  { name: 'Stressed Vegetation', desc: 'Reduced IR, elevated Red — chlorophyll degradation, early senescence',          sig: [0.06, 0.12, 0.30, 0.25, 0.55] },
+  { name: 'Dry/Senescent Leaf',  desc: 'Degraded chlorophyll, high Red reflectance, reduced IR (cell collapse)',        sig: [0.08, 0.15, 0.32, 0.40, 0.45] },
+  // ── Soils ───────────────────────────────────────────────────────────────────
+  { name: 'Bare Soil (Moist)',   desc: 'Gradual increase UV→IR; O–H overtone suppresses NIR',                           sig: [0.10, 0.15, 0.22, 0.28, 0.38] },
+  { name: 'Bare Soil (Dry)',     desc: 'High, flat reflectance across all bands — low moisture',                        sig: [0.20, 0.28, 0.35, 0.42, 0.55] },
+  { name: 'Iron-Rich Soil',      desc: 'Fe₂O₃/Fe₃O₄: elevated Red vs Blue (redness index), moderate UV',               sig: [0.08, 0.14, 0.30, 0.55, 0.60] },
+  { name: 'Humic/Organic Soil',  desc: 'UV fluorescence from humic acids; dark visible spectrum, moderate IR',          sig: [0.35, 0.12, 0.18, 0.20, 0.30] },
+  // ── Water & Surfaces ────────────────────────────────────────────────────────
+  { name: 'Water / Wet Surface', desc: 'Strong O–H absorption suppresses IR; low reflectance overall',                  sig: [0.08, 0.10, 0.14, 0.06, 0.02] },
+  { name: 'Plastic (White)',     desc: 'Uniformly high reflectance — no chemical absorption features',                  sig: [0.75, 0.80, 0.82, 0.83, 0.85] },
+  { name: 'Plastic (Black)',     desc: 'Uniformly low — carbon black absorbs across all bands',                         sig: [0.03, 0.04, 0.04, 0.04, 0.05] },
+  // ── Documents & Forensic ────────────────────────────────────────────────────
+  { name: 'White Paper (OB)',    desc: 'Optical brightener stilbene derivative: very high UV fluorescence',              sig: [0.92, 0.85, 0.83, 0.82, 0.70] },
+  { name: 'Paper (No Brightener)',desc: 'Old/unbleached paper — UV ~= Blue, no fluorescent boost',                     sig: [0.55, 0.58, 0.60, 0.60, 0.58] },
+  { name: 'Iron-Gall Ink',       desc: 'Absorbs UV strongly; dark in visible and NIR — classic forensic signature',     sig: [0.02, 0.05, 0.06, 0.06, 0.08] },
+  { name: 'Carbon/India Ink',    desc: 'Flat low absorption across all bands including UV; no fluorescence',             sig: [0.04, 0.04, 0.04, 0.04, 0.04] },
+  { name: 'Security Ink (UV-F)', desc: 'High UV fluorescence; very low visible — used in currency and documents',       sig: [0.85, 0.08, 0.06, 0.05, 0.05] },
+  { name: 'Blue Ballpoint Ink',  desc: 'Absorbs Red; moderate Green/Blue; NIR transparent — dye-based formulation',    sig: [0.10, 0.55, 0.40, 0.15, 0.65] },
+  // ── Biological / Skin ───────────────────────────────────────────────────────
+  { name: 'Human Skin (Light)',  desc: 'High Red/IR (hemoglobin + scatter); UV absorbs (melanin)',                      sig: [0.10, 0.28, 0.48, 0.70, 0.78] },
+  { name: 'Human Skin (Dark)',   desc: 'Higher melanin — UV/Blue suppressed; Red and IR moderately reduced',            sig: [0.05, 0.15, 0.28, 0.45, 0.60] },
+  // ── Food / Organic ──────────────────────────────────────────────────────────
+  { name: 'Fresh Red Meat',      desc: 'Oxymyoglobin: high Red absorption; IR moderate (water + fat); UV low',         sig: [0.05, 0.12, 0.20, 0.55, 0.45] },
+  { name: 'Oxidised Meat',       desc: 'Metmyoglobin: brown shift — elevated Red/Blue ratio; less saturated red',      sig: [0.06, 0.22, 0.30, 0.42, 0.40] },
+  { name: 'Organic Dye/UV-F',   desc: 'Aromatic ring fluorophore: high UV response, low visible emission',             sig: [0.80, 0.30, 0.25, 0.20, 0.15] },
 ];
 
 export interface MatchResult {
@@ -422,24 +517,73 @@ export function inferFunctionalGroups(
   indexValues: Record<string, number>,
 ): FunctionalGroup[] {
   const groups: FunctionalGroup[] = [];
-  const ndvi  = indexValues['ndvi']       ?? 0;
-  const ndwi  = indexValues['ndwi']       ?? 0;
-  const uvf   = indexValues['uv_vis']     ?? 0;
-  const ri    = indexValues['ri']         ?? 0;
-  const bg    = indexValues['blue_green'] ?? 1;
-  const cig   = indexValues['ci_green']   ?? 0;
-  const rb    = indexValues['red_blue']   ?? 0;
+  const ndvi   = indexValues['ndvi']       ?? 0;
+  const ndwi   = indexValues['ndwi']       ?? 0;
+  const uvf    = indexValues['uv_vis']     ?? 0;
+  const ri     = indexValues['ri']         ?? 0;
+  const bg     = indexValues['blue_green'] ?? 1;
+  const cig    = indexValues['ci_green']   ?? 0;
+  const rb     = indexValues['red_blue']   ?? 0;
+  const nirP   = indexValues['nir_protein']?? 0;
+  const nirF   = indexValues['nir_fat']    ?? 0;
+  const uvInk  = indexValues['uv_ink']     ?? 0;
+  const wci    = indexValues['ndwi2']      ?? 0;
+  const mcari  = indexValues['mcari']      ?? 0;
 
-  if (ndvi > 0.5)  groups.push({ name: 'Chlorophyll-a',             formula: 'C₅₅H₇₂MgN₄O₅',      confidence: 'high'   });
-  else if (ndvi > 0.3) groups.push({ name: 'Carotenoids',           formula: 'C₄₀H₅₆',              confidence: 'medium' });
-  if (ndwi > 0.2)  groups.push({ name: 'Free water',                formula: 'H₂O',                  confidence: 'high'   });
-  else if (ndwi > 0.05) groups.push({ name: 'Bound water / OH groups', formula: '-OH',              confidence: 'low'    });
-  if (uvf > 1.5)   groups.push({ name: 'Fluorescent organics',      formula: 'Aromatic rings',       confidence: 'high'   });
-  else if (uvf > 0.8) groups.push({ name: 'Optical brighteners',    formula: 'Stilbene derivatives', confidence: 'medium' });
-  if (ri > 2)      groups.push({ name: 'Iron oxides',               formula: 'Fe₂O₃ / Fe₃O₄',        confidence: 'high'   });
-  if (bg < 0.8)    groups.push({ name: 'Humic acids',               formula: 'Degraded organics',    confidence: 'medium' });
-  if (cig > 3)     groups.push({ name: 'Porphyrin ring (dense Chl)', formula: 'C₂₀H₁₄N₄',           confidence: 'medium' });
-  if (rb > 2)      groups.push({ name: 'Carotenoids / xanthophylls', formula: 'C₄₀H₅₆O₂',          confidence: 'medium' });
+  // ── Chlorophyll / vegetation pigments ────────────────────────────────────
+  if (ndvi > 0.5 || mcari > 0.3)
+    groups.push({ name: 'Chlorophyll-a',              formula: 'C₅₅H₇₂MgN₄O₅',       confidence: 'high'   });
+  else if (ndvi > 0.2)
+    groups.push({ name: 'Carotenoids / Chlorophyll-b',formula: 'C₄₀H₅₆ / C₅₅H₇₀MgN₄O₆', confidence: 'medium' });
+
+  if (cig > 3)
+    groups.push({ name: 'Porphyrin ring (dense Chl)',  formula: 'C₂₀H₁₄N₄',            confidence: 'medium' });
+
+  if (rb > 2)
+    groups.push({ name: 'Carotenoids / Xanthophylls',  formula: 'C₄₀H₅₆O₂',            confidence: 'medium' });
+
+  // ── Water / O–H bonds ────────────────────────────────────────────────────
+  // wci > 0 → Red > IR → O-H overtone absorbs NIR → free water
+  if (wci > 0.15 || ndwi > 0.2)
+    groups.push({ name: 'Free water (O–H stretch)',    formula: 'H₂O',                   confidence: 'high'   });
+  else if (wci > 0.05 || ndwi > 0.05)
+    groups.push({ name: 'Bound water / hydroxyl groups', formula: '–OH',                 confidence: 'medium' });
+
+  // ── N–H bonds — proteins ─────────────────────────────────────────────────
+  // NIR-P > 0.2 → IR dominates (g+r)/2 → N–H overtone at 850-910nm
+  if (nirP > 0.25)
+    groups.push({ name: 'Protein / N–H bonds (amide)', formula: '–NH₂ / –CO–NH–',        confidence: 'high'   });
+  else if (nirP > 0.12)
+    groups.push({ name: 'Peptide bonds (N–H overtone)', formula: '–CO–NH–',               confidence: 'medium' });
+
+  // ── C–H bonds — lipids/fats ───────────────────────────────────────────────
+  // NIR-F high → flat NIR spectrum → C–H at 928-940nm
+  if (nirF > 2.0)
+    groups.push({ name: 'Lipids / Fatty acids (C–H)',  formula: '–CH₂–CH₂– (alkyl)',      confidence: 'high'   });
+  else if (nirF > 1.2)
+    groups.push({ name: 'Aliphatic C–H bonds',         formula: '–CH₃ / –CH₂–',           confidence: 'medium' });
+
+  // ── UV fluorescence ───────────────────────────────────────────────────────
+  if (uvf > 1.5)
+    groups.push({ name: 'Fluorescent aromatics',       formula: 'Polycyclic aromatic',     confidence: 'high'   });
+  else if (uvf > 0.8)
+    groups.push({ name: 'Optical brighteners',         formula: 'Stilbene derivatives',    confidence: 'medium' });
+
+  // ── Forensic / document ink discrimination ───────────────────────────────
+  // uvInk > 0.3 → UV > Blue → paper optical brightener or UV-fluorescent ink
+  if (uvInk > 0.30)
+    groups.push({ name: 'Optical brightener / UV-ink', formula: 'Fluorescent dye (OB)',    confidence: 'high'   });
+  // uvInk < -0.3 → Blue > UV → iron-gall or carbon ink absorbs UV
+  else if (uvInk < -0.30)
+    groups.push({ name: 'UV-absorbing ink',            formula: 'Iron-gall / Carbon ink',  confidence: 'high'   });
+
+  // ── Iron oxides ───────────────────────────────────────────────────────────
+  if (ri > 2)
+    groups.push({ name: 'Iron oxides',                 formula: 'Fe₂O₃ / Fe₃O₄',           confidence: 'high'   });
+
+  // ── Humic / organic matter ────────────────────────────────────────────────
+  if (bg < 0.8)
+    groups.push({ name: 'Humic acids',                 formula: 'Degraded organics (HA)',  confidence: 'medium' });
 
   return groups;
 }
