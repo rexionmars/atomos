@@ -2,7 +2,6 @@ import React from 'react';
 import { useUIStore, type ActivePage } from './stores/ui.store';
 import MainLayout from './components/templates/main_layout';
 import CapturePage from './components/pages/capture_page';
-import AnalysisPage from './components/pages/analysis_page';
 import RobotPage from './components/pages/robot_page';
 import ChemicalAnalysisPage from './components/pages/chemical_analysis_page';
 import SpectralAnalysisPage from './components/pages/spectral_analysis_page';
@@ -11,7 +10,6 @@ import SoilAnalysisPage from './components/pages/soil_analysis_page';
 
 const pageComponents: Record<ActivePage, React.FC> = {
   capture:  CapturePage,
-  analysis: AnalysisPage,
   robot:    RobotPage,
   chemical: ChemicalAnalysisPage,
   spectral: SpectralAnalysisPage,
