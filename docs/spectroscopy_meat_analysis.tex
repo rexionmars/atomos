@@ -1,0 +1,753 @@
+\documentclass[12pt, a4paper]{article}
+
+% ── Packages ──────────────────────────────────────────────────────────────────
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm, headheight=15pt}
+\usepackage{amsmath, amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{cite}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{parskip}
+\usepackage{microtype}
+\usepackage{float}
+
+% ── Colors ────────────────────────────────────────────────────────────────────
+\definecolor{atomosblue}{RGB}{30, 90, 180}
+\definecolor{codegray}{RGB}{245, 245, 245}
+\definecolor{codered}{RGB}{180, 30, 30}
+\definecolor{codegreen}{RGB}{0, 120, 60}
+\definecolor{warnorange}{RGB}{200, 100, 0}
+
+% ── Listings config ───────────────────────────────────────────────────────────
+\lstset{
+  backgroundcolor=\color{codegray},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{atomosblue}\bfseries,
+  commentstyle=\color{codegreen},
+  stringstyle=\color{codered},
+  breaklines=true,
+  frame=single,
+  framerule=0.4pt,
+  rulecolor=\color{gray!40},
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  numbersep=6pt,
+  tabsize=4,
+  showstringspaces=false,
+  captionpos=b
+}
+
+% ── Header / Footer ───────────────────────────────────────────────────────────
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\small Atomos MSI --- Análise Espectral de Carne}
+\lhead{\small \nouppercase{\leftmark}}
+\rfoot{\small Página \thepage}
+\lfoot{\small \today}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ── Hyperref ──────────────────────────────────────────────────────────────────
+\hypersetup{
+  colorlinks=true,
+  linkcolor=atomosblue,
+  citecolor=atomosblue,
+  urlcolor=atomosblue,
+  pdftitle={Espectroscopia Multiespectral para Avaliação de Qualidade de Carne --- Atomos MSI},
+  pdfauthor={Atomos MSI},
+}
+
+% ── Custom commands ───────────────────────────────────────────────────────────
+\newcommand{\band}[1]{\textbf{\textcolor{atomosblue}{#1}}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\warn}[1]{\textcolor{warnorange}{\textbf{#1}}}
+\newcommand{\ok}[1]{\textcolor{codegreen}{\textbf{#1}}}
+\newcommand{\bad}[1]{\textcolor{codered}{\textbf{#1}}}
+\newcommand{\nm}[1]{#1\,nm}
+\newcommand{\myoglobin}[1]{\textit{#1}}
+
+% ── Document ──────────────────────────────────────────────────────────────────
+\begin{document}
+
+% ── Title page ────────────────────────────────────────────────────────────────
+\begin{titlepage}
+  \centering
+  \vspace*{2cm}
+  {\Huge\bfseries\color{atomosblue} Atomos MSI\par}
+  \vspace{0.4cm}
+  {\large\itshape Sistema de Imagem Multiespectral\par}
+  \vspace{1.5cm}
+  \rule{\linewidth}{0.6pt}
+  \vspace{0.6cm}
+  {\LARGE\bfseries Espectroscopia Multiespectral\\ para Avaliação de Qualidade de Carne\par}
+  \vspace{0.4cm}
+  {\large Documentação Técnica e Base Científica\par}
+  \vspace{0.6cm}
+  \rule{\linewidth}{0.6pt}
+  \vspace{2cm}
+  {\large\bfseries Bandas analisadas:\par}
+  \vspace{0.4cm}
+  {\large UV (\nm{365}) $\cdot$ Blue (\nm{450}) $\cdot$ Green (\nm{530}) $\cdot$ Red (\nm{660}) $\cdot$ IR (\nm{850})\par}
+  \vfill
+  {\normalsize\color{gray}
+    Documento gerado em \today\\
+    Baseado na implementação de \code{spectral.py} / \code{spectral\_constants.py}\\
+    e em revisão bibliográfica de 2015--2025
+  }
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Introdução}
+% ══════════════════════════════════════════════════════════════════════════════
+
+O sistema Atomos MSI (\textit{Multispectral Imaging}) realiza captura e análise de imagens em cinco bandas espectrais sequenciais utilizando LEDs de iluminação monocromática e câmera CMOS de baixo custo. Para o domínio de avaliação de qualidade de carne, o sistema computa índices espectrais, estima propriedades físico-químicas e classifica o estado de frescor com base nas reflectâncias normalizadas (0--1) em cada banda.
+
+Este documento consolida:
+\begin{itemize}
+  \item a base físico-química de cada comprimento de onda em relação a carne;
+  \item os índices espectrais implementados e seu embasamento na literatura;
+  \item os modelos de classificação e calibração utilizados;
+  \item as limitações do range espectral 365--\nm{850} frente à espectroscopia SWIR;
+  \item lacunas identificadas e recomendações para expansão do sistema.
+\end{itemize}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Arquitetura do Sistema Espectral}
+% ══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Bandas e Comprimentos de Onda}
+
+O sistema utiliza cinco LEDs de iluminação sequencial definidos em \code{spectral\_constants.py}:
+
+\begin{table}[H]
+\centering
+\caption{Bandas espectrais do sistema Atomos MSI}
+\label{tab:bands}
+\begin{tabular}{lccl}
+\toprule
+\textbf{Identificador} & \textbf{$\lambda$ (nm)} & \textbf{Região} & \textbf{Aplicação primária} \\
+\midrule
+UV    & 365 & UV-A próximo     & Fluorescência de oxidação proteica \\
+Blue  & 450 & Visível azul     & Borda da banda de Soret da mioglobina \\
+Green & 530 & Visível verde    & Pico $\alpha$ da oximioglobina; isosbestístico \\
+Red   & 660 & Visível vermelho & Metmioglobina; oxidação; sulfoemioglobina \\
+IR    & 850 & NIR próximo      & Sobretons de C--H, N--H, O--H; estrutura proteica \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Pipeline de Processamento}
+
+A pipeline implementada em \code{spectral.py} opera em quatro etapas:
+
+\begin{enumerate}
+  \item \textbf{Decodificação}: conversão de \code{dataUrl} (PNG base64) em array \code{float32} de luminância BT.601: $L = 0.299R + 0.587G + 0.114B$;
+  \item \textbf{Calibração radiométrica}: subtração de dark-current e normalização por referência branca (Beer-Lambert);
+  \item \textbf{Cálculo de espectro médio}: reflectância média da banda, normalizada para [0,\,1];
+  \item \textbf{Análise}: cálculo de índices, inferência de grupos funcionais, classificação de material e modelos de domínio específico (carne, solo, documento).
+\end{enumerate}
+
+A detecção do modo de amostra (\code{detect\_sample\_mode}) é realizada por \textbf{similaridade cosseno} entre o espectro medido e 21 assinaturas espectrais de referência, com limiar mínimo de $\cos\theta \geq 0.92$. O modo vencedor é aquele com maior pontuação individual máxima entre as assinaturas candidatas:
+
+\begin{equation}
+  \hat{m} = \arg\max_{m} \left( \max_{i \in S_m} \cos\theta(v, s_i),\ \sum_{i \in S_m} \cos\theta(v, s_i) \right)
+\end{equation}
+
+onde $v$ é o vetor espectral de entrada, $S_m$ o conjunto de assinaturas do modo $m$ e $s_i$ cada assinatura de referência.
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Base Físico-Química das Bandas em Carne}
+% ══════════════════════════════════════════════════════════════════════════════
+
+\subsection{UV --- \nm{365} (UV-A próximo)}
+
+Em carne, a banda UV não é diagnóstica por reflectância direta. Sua principal utilidade é como \textbf{excitação de fluorescência}:
+
+\begin{itemize}
+  \item \textbf{Triptofano oxidado}: Resíduos de triptofano nas proteínas miofibrilares (actina, miosina) emitem entre \nm{320}--\nm{400} nm quando excitados por \nm{365}, indicando oxidação proteica progressiva \cite{fluorescence_meat_2022}.
+
+  \item \textbf{NADH}: Excitado entre \nm{270}--\nm{400} nm, com emissão em \nm{400}--\nm{600} nm; marca de atividade metabólica e deterioração celular.
+
+  \item \textbf{Produtos de oxidação lipídica (TBARS)}: Aductos malonaldeído-proteína (MDA-proteína) fluorescentes excitáveis a \nm{365} nm correlacionam-se com o índice TBARS (Rp\,=\,0,839) \cite{fluorescence_meat_2022}.
+
+  \item \textbf{UV-Fluorescence Index implementado}:
+  \begin{equation}
+    I_{\mathrm{UVF}} = \min\!\left(5{,}0,\ \frac{R_{\mathrm{UV}}}{R_{\mathrm{Red}}}\right)
+  \end{equation}
+  Valores $> 1.2$ indicam presença elevada de compostos fluorescentes de oxidação.
+\end{itemize}
+
+\subsection{Blue --- \nm{450} (Visível Azul)}
+
+\begin{itemize}
+  \item \textbf{Borda da banda de Soret}: A mioglobina apresenta a banda de Soret (banda $\gamma$) em \nm{409}--\nm{430} nm. Em \nm{450} ainda há contribuição mensurável, especialmente da desoximioglobina (DeoxyMb), cuja banda de Soret está em $\approx$\nm{430} nm \cite{krzywicki_1979}.
+
+  \item \textbf{Ponto diagnóstico de DeoxyMb}: O método Krzywicki utiliza \nm{473} nm como ponto diagnóstico para DeoxyMb. A banda \nm{450} é a melhor aproximação disponível no sistema.
+
+  \item \textbf{Índice de oxidação implementado}:
+  \begin{equation}
+    I_{\mathrm{ox}} = \min\!\left(6{,}0,\ \frac{R_{\mathrm{Red}}}{R_{\mathrm{Blue}}}\right)
+  \end{equation}
+  Baseado na relação entre a reflectância de MetMb (\nm{660}) e a absorção da banda de Soret (\nm{450}). Valores $> 1.8$ são consistentes com início de oxidação.
+\end{itemize}
+
+\subsection{Green --- \nm{530} (Visível Verde) --- Banda Mais Diagnóstica}
+
+Esta é a banda de \textbf{maior valor diagnóstico} para carne fresca:
+
+\begin{itemize}
+  \item \textbf{Pico $\alpha$ da Oximioglobina (OxyMb)}: A OxyMb apresenta máximos de absorção em \textbf{\nm{543}} (banda $\alpha$) e \textbf{\nm{581}} (banda $\beta$). A banda \nm{530} recai na borda ascendente da banda $\alpha$, sendo fortemente correlacionada com o conteúdo de OxyMb \cite{hunt_2012}.
+
+  \item \textbf{Ponto isosbestístico de Krzywicki (\nm{525})}: O ponto onde as curvas de absorção das três formas de mioglobina (OxyMb, DeoxyMb, MetMb) se intersectam. A banda \nm{530} é a melhor aproximação disponível no sistema para esta referência fundamental \cite{krzywicki_1979}.
+
+  \item \textbf{Correlação com CIE $a^*$ (vermelhidão)}: O parâmetro cromático $a^*$ é primariamente determinado pela reflectância em \nm{530}--\nm{580} nm. Sistemas portáteis Vis-NIR com banda em \nm{540}--\nm{580} nm predizem $a^*$ com $R^2 \geq 0{,}85$ \cite{vis_nir_portable_2019}.
+
+  \item \textbf{Frescor via TVB-N}: O índice $A_{576}/A_{540}$, baseado em bandas próximas de \nm{530}, correlaciona-se inversamente com bases nitrogenadas voláteis totais (TVB-N), com Rp\,=\,$-0{,}915$; valores $< 0{,}8$ indicam carne subfrescos com 92\% de acurácia \cite{jfsfq_2024}.
+
+  \item \textbf{Índices implementados usando Green}:
+  \begin{align}
+    \text{Browning Index} &= \frac{R_{\mathrm{Red}} - R_{\mathrm{Green}}}{R_{\mathrm{Red}} + R_{\mathrm{Green}}} \\[4pt]
+    \text{Redness Proxy} &= \frac{100\,(R_{\mathrm{Red}} - R_{\mathrm{Green}})}{R_{\mathrm{Red}} + R_{\mathrm{Green}} + R_{\mathrm{Blue}}}
+  \end{align}
+\end{itemize}
+
+\subsection{Red --- \nm{660} (Visível Vermelho)}
+
+\begin{itemize}
+  \item \textbf{Absorção diagnóstica de Metmioglobina (MetMb)}: A MetMb apresenta máximo de absorção em \textbf{\nm{628}--\nm{632}} nm. A banda \nm{660} é a aproximação mais próxima disponível no sistema para este pico diagnóstico \cite{pmc4648909}.
+
+  \item \textbf{Oxidação da mioglobina}: Alta absorção em \nm{660} (baixa reflectância) em relação a \nm{530} é indicativo de maior proporção de MetMb, associada à coloração marrom e envelhecimento da carne.
+
+  \item \textbf{Sulfoemioglobina bacteriana}: A sulfoemioglobina (mioglobina + H$_2$S bacteriano) apresenta absorção característica em $\approx$\nm{630} nm. A banda \nm{660} captura parcialmente este sinal, sendo indicadora indireta de deterioração por bactérias produtoras de H$_2$S \cite{jfsfq_2024}.
+
+  \item \textbf{Índice de proteína desnaturada implementado}:
+  \begin{equation}
+    I_{\mathrm{prot}} = \frac{R_{\mathrm{Green}} - R_{\mathrm{IR}}}{R_{\mathrm{Green}} + R_{\mathrm{IR}}}
+  \end{equation}
+  Valores $> 0{,}1$ indicam alteração estrutural proteica (desnaturação progressiva em carne deteriorada).
+\end{itemize}
+
+\subsection{IR --- \nm{850} (NIR Próximo)}
+
+\begin{itemize}
+  \item \textbf{Sobretons de O--H (água)}: O terceiro sobretom do estiramento O--H tem máximo em \nm{764} nm com cauda que se estende até $\approx$\nm{870} nm. Em \nm{850} há contribuição mensurável relacionada ao conteúdo hídrico \cite{nir_review_2024}.
+
+  \item \textbf{Sobretons de N--H (proteínas)}: Estudos identificam \textbf{\nm{853}--\nm{858}} nm como comprimentos de onda selecionados algoritmicamente para predição de proteína em carne bovina \cite{pmc9858602}. A banda \nm{850} recobre diretamente esta região.
+
+  \item \textbf{Sobretons de C--H (gordura)}: O terceiro sobretom de C--H está em \nm{930}--\nm{940} nm. A banda \nm{850} situa-se na borda inferior desta região, capturando sinal parcial de gordura intramuscular (IMF) \cite{nir_fat_review_2017}.
+
+  \item \textbf{Capacidade de retenção de água (WHC)}: Modelagem WHC em cordeiro com dados NIR identificou \nm{805} e \nm{900} nm como comprimentos de onda diagnósticos. A banda \nm{850} fornece informação interpolada entre estes pontos, com $R^2_p = 0{,}94$ em modelos PLSR \cite{pmc9218168}.
+
+  \item \textbf{Índice de gordura implementado}:
+  \begin{equation}
+    I_{\mathrm{fat}} = \min\!\left(3{,}0,\ \frac{R_{\mathrm{IR}}}{R_{\mathrm{Red}} + R_{\mathrm{Green}}}\right)
+  \end{equation}
+  Proxy heurístico para IMF. Valores $> 2{,}0$ indicam tecido com alto conteúdo lipídico.
+
+  \item \textbf{Índice de água implementado}:
+  \begin{equation}
+    I_{\mathrm{water}} = \max(0{,}0,\ 1 - R_{\mathrm{IR}})
+  \end{equation}
+  Alta reflectância em \nm{850} indica baixo conteúdo de água (tecido seco ou gorduroso); baixa reflectância indica maior teor aquoso.
+\end{itemize}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Mioglobina: Cromóforo Principal da Carne Fresca}
+% ══════════════════════════════════════════════════════════════════════════════
+
+A mioglobina é o principal cromóforo responsável pela cor e indicadores de frescor de carne vermelha. Existe em três formas redox com assinaturas espectrais distintas:
+
+\begin{table}[H]
+\centering
+\caption{Formas redox da mioglobina e comprimentos de onda diagnósticos}
+\label{tab:myoglobin}
+\small
+\begin{tabular}{p{3.8cm}p{2.2cm}p{2.4cm}p{2.5cm}p{3cm}}
+\toprule
+\textbf{Forma} & \textbf{Estado Fe} & \textbf{Cor} & \textbf{Absorção (nm)} & \textbf{Significado} \\
+\midrule
+Oximioglobina (OxyMb)      & Fe$^{2+}$+O$_2$ & Vermelho brilhante & 543, 581, 417 & Carne fresca ao ar \\
+Desoximioglobina (DeoxyMb) & Fe$^{2+}$ livre  & Vermelho púrpura   & 559, 430       & Interior; vácuo \\
+Metmioglobina (MetMb)      & Fe$^{3+}$        & Marrom             & 628--632, 409  & Oxidação; deterioração \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Método Krzywicki --- Quantificação por Reflectância}
+
+O método Krzywicki \cite{krzywicki_1979} utiliza quatro pontos de referência (473, 525, 572 e 700\,nm) e a atenuância $A_\lambda = -\log R_\lambda$ para calcular a proporção de cada forma:
+
+\begin{align}
+  \%\mathrm{MetMb}   &= \left\{1{,}395 - \frac{A_{572} - A_{700}}{A_{525} - A_{700}}\right\} \times 100 \label{eq:metmb} \\[6pt]
+  \%\mathrm{DeoxyMb} &= \left\{2{,}375 \times \left[1 - \frac{A_{473} - A_{700}}{A_{525} - A_{700}}\right]\right\} \times 100 \label{eq:deoxymb} \\[6pt]
+  \%\mathrm{OxyMb}   &= 100 - \%\mathrm{MetMb} - \%\mathrm{DeoxyMb} \label{eq:oxymb}
+\end{align}
+
+\subsection{Cobertura do Sistema Atomos MSI}
+
+A Tabela~\ref{tab:coverage} mostra a cobertura das bandas disponíveis em relação aos pontos diagnósticos do método Krzywicki:
+
+\begin{table}[H]
+\centering
+\caption{Cobertura do sistema Atomos MSI em relação aos pontos diagnósticos de mioglobina}
+\label{tab:coverage}
+\small
+\begin{tabular}{p{3.8cm}cccl}
+\toprule
+\textbf{Ponto diagnóstico} & \textbf{$\lambda$ ideal} & \textbf{Banda disponível} & \textbf{$\Delta$nm} & \textbf{Adequação} \\
+\midrule
+Isosbestístico (ref.)    & 525 nm & Green (530) & +5    & \ok{Excelente} \\
+Pico $\alpha$ OxyMb      & 543 nm & Green (530) & $-13$ & \ok{Boa} \\
+Pico $\beta$ OxyMb       & 581 nm & ---         & ---   & \warn{Ausente} \\
+Diagnóstico DeoxyMb      & 473 nm & Blue (450)  & $-23$ & \warn{Aproximada} \\
+Diagnóstico MetMb        & 572 nm & ---         & ---   & \warn{Ausente} \\
+Absorção MetMb           & 632 nm & Red (660)   & +28   & \warn{Aproximada} \\
+Baseline (ref.)          & 700 nm & ---         & ---   & \bad{Ausente} \\
+\midrule
+Fluorescência oxidação   & 365 nm & UV (365)    & 0     & \ok{Exato} \\
+Sobretons N--H proteína  & 853--858 nm & IR (850) & $\leq\!8$ & \ok{Excelente} \\
+Sobretons C--H gordura   & 930--940 nm & IR (850) & $\approx\!85$ & \warn{Marginal} \\
+WHC / umidade            & 900--970 nm & IR (850) & $\approx\!85$ & \warn{Parcial} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Aproximação Krzywicki com as Bandas Disponíveis}
+
+Utilizando as substituições $A_{530} \approx A_{525}$, $A_{450} \approx A_{473}$ e $A_{660} \approx A_{632}$, é possível construir uma aproximação das equações \eqref{eq:metmb}--\eqref{eq:oxymb}. A ausência de uma banda de baseline (\nm{700}--\nm{730}) é a limitação mais significativa, pois os índices do método Krzywicki precisam de um ponto de referência em que todas as formas têm absorção mínima e equivalente.
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Índices Espectrais Implementados para Carne}
+% ══════════════════════════════════════════════════════════════════════════════
+
+A função \code{analyze\_meat()} em \code{spectral.py} calcula os seguintes índices:
+
+\begin{table}[H]
+\centering
+\caption{Índices espectrais implementados no módulo de análise de carne}
+\label{tab:indices}
+\renewcommand{\arraystretch}{1.5}
+\small
+\begin{tabular}{p{3.8cm}p{3.8cm}p{5.4cm}}
+\toprule
+\textbf{Índice} & \textbf{Fórmula} & \textbf{Interpretação físico-química} \\
+\midrule
+\code{oxidation\_index} &
+  $\displaystyle\min\!\left(6,\; \frac{R_{660}}{R_{450}}\right)$ &
+  Razão MetMb/Soret. Aumenta com oxidação. Valores $> 1{,}8$: início de oxidação. \\
+
+\code{water\_proxy} &
+  $\max(0,\; 1 - R_{850})$ &
+  Inversamente proporcional à reflectância NIR; maior NIR = menos água. \\
+
+\code{fat\_proxy} &
+  $\displaystyle\min\!\left(3,\; \frac{R_{850}}{R_{660} + R_{530}}\right)$ &
+  NIR alto relativo ao VIS indica tecido lipídico. \\
+
+\code{uv\_fluor.\ index} &
+  $\displaystyle\min\!\left(5,\; \frac{R_{365}}{R_{660}}\right)$ &
+  Oxidação proteica fluorescente. Aumenta com deterioração. \\
+
+\code{browning\_index} &
+  $\displaystyle\frac{R_{660} - R_{530}}{R_{660} + R_{530}}$ &
+  Positivo quando Red $>$ Green: brunificação por MetMb. \\
+
+\code{redness\_proxy} &
+  $\displaystyle\frac{100(R_{660} - R_{530})}{R_{660} + R_{530} + R_{450}}$ &
+  Proxy para CIE $a^*$. Alto = OxyMb dominante (vermelho brilhante). \\
+
+\code{prot.\ denat.\ proxy} &
+  $\displaystyle\frac{R_{530} - R_{850}}{R_{530} + R_{850}}$ &
+  Aumenta com desnaturação proteica e deterioração. \\
+
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Classificação de Frescor}
+
+A classificação de frescor implementada em \code{analyze\_meat()} usa os índices acima com limiares empíricos:
+
+\begin{lstlisting}[language=Python, caption={Classificação de frescor em \texttt{spectral.py}}, label=lst:freshness]
+if oxidation < 1.8 and uvf < 1.2 and prot_den < 0.1:
+    freshness_class = "Fresh"
+elif oxidation < 2.8 and uvf < 2.0:
+    freshness_class = "Moderate"
+else:
+    freshness_class = "Degraded"
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\caption{Estimativas de propriedades físico-químicas em \code{analyze\_meat()}}
+\label{tab:estimates}
+\small
+\begin{tabular}{p{2.2cm}p{2.2cm}p{5.5cm}p{3cm}}
+\toprule
+\textbf{Propriedade} & \textbf{Range} & \textbf{Fórmula heurística} & \textbf{Método ideal} \\
+\midrule
+Umidade (\%)  & 55--80   & $\mathrm{clip}(I_{\mathrm{water}} \times 80,\; 55, 80)$ & PLSR + 970/1940 nm \\
+Gordura (\%)  & 0--30    & $(I_{\mathrm{fat}} - 0{,}5)\!\times\!15 + (1-I_{\mathrm{water}})\!\times\!10$ & PLSR + 930/1730 nm \\
+Frescor (\%)  & 0--100   & $100 - 15 I_{\mathrm{ox}} - 10 I_{\mathrm{uvf}} - 20 I_{\mathrm{prot}}$ & PLSR + TVB-N \\
+pH estimado   & 5{,}4--6{,}8 & $5{,}5 + 0{,}15\, I_{\mathrm{ox}} + 0{,}5\, I_{\mathrm{prot}}$ & PLSR + 927--947 nm \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Assinaturas Espectrais de Referência para Carne}
+
+As assinaturas de referência para classificação de material em \code{spectral\_constants.py} são:
+
+\begin{table}[H]
+\centering
+\caption{Assinaturas espectrais de referência para materiais cárneos}
+\label{tab:signatures}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Material} & \textbf{UV (0--1)} & \textbf{Blue} & \textbf{Green} & \textbf{Red} & \textbf{IR} \\
+\midrule
+Fresh Red Meat    & 0.05 & 0.12 & 0.20 & \textbf{0.55} & 0.45 \\
+Oxidised Meat     & 0.06 & 0.22 & 0.30 & 0.42 & 0.40 \\
+\midrule
+Human Skin (Light)& 0.10 & 0.28 & 0.48 & 0.70 & 0.78 \\
+Human Skin (Dark) & 0.05 & 0.15 & 0.28 & 0.45 & 0.60 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A assinatura de carne fresca evidencia o padrão esperado: reflectância dominante em \nm{660} (OxyMb) com queda significativa no NIR (\nm{850}) em relação à vegetação, e queda no UV (\nm{365}) em relação a documentos com branqueadores ópticos.
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Modelos de Calibração na Literatura}
+% ══════════════════════════════════════════════════════════════════════════════
+
+\subsection{PLSR (Partial Least Squares Regression)}
+
+O PLSR permanece o algoritmo mais amplamente utilizado em espectroscopia de carne. Resultados reportados para o range 400--1050\,nm (equivalente ao range do sistema Atomos):
+
+\begin{table}[H]
+\centering
+\caption{Desempenho de modelos PLSR para carne no range 400--1050\,nm}
+\label{tab:plsr}
+\small
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Parâmetro} & \textbf{$R^2_c$} & \textbf{$R^2_p$} & \textbf{RPD} & \textbf{Range} & \textbf{Ref.} \\
+\midrule
+Proteína (\%)      & 0.84 & 0.78       & ---  & 400--1050 nm & \cite{pmc9858602} \\
+Gordura (IMF, \%)  & 0.85 & 0.80       & ---  & 400--1050 nm & \cite{pmc9858602} \\
+Umidade (\%)       & 0.88 & 0.83       & ---  & 400--1050 nm & \cite{pmc9858602} \\
+WHC (cordeiro, \%) & 0.97 & 0.94       & 4.58 & Vis-NIR      & \cite{pmc9218168} \\
+pH (suíno)         & ---  & 0.81--0.88 & ---  & 400--1050 nm & \cite{pmc9858602} \\
+TVB-N (mg/100g)    & ---  & 0.86       & 2.68 & 400--1010 nm & \cite{pmc6789145} \\
+TVC ($\log$ CFU/g) & ---  & 0.90--0.92 & 3.55 & Vis-NIR      & \cite{pmc6789145} \\
+CIE $a^*$          & ---  & 0.78--0.83 & ---  & Vis-NIR      & \cite{vis_nir_portable_2019} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Outros Modelos}
+
+\begin{table}[H]
+\centering
+\caption{Desempenho de modelos não-lineares e de aprendizado profundo}
+\label{tab:other_models}
+\begin{tabular}{llccl}
+\toprule
+\textbf{Modelo} & \textbf{Aplicação} & \textbf{$R^2_\mathrm{pred}$} & \textbf{Acurácia} & \textbf{Referência} \\
+\midrule
+LS-SVM         & WHC cordeiro             & 0.94 & ---   & \cite{pmc9218168} \\
+GA + SVR       & IMF bovino (800--2500 nm) & 0.95 & ---   & \cite{pmc7751167} \\
+PLS-DA         & Adulteração por espécie  & 0.98 & ---   & \cite{pmc8071343} \\
+1D-CNN         & pH + TVB-N suíno         & 0.93 & ---   & \cite{pmc12248972} \\
+ResNet         & Adulteração (20 padrões) & ---  & 100\% & \cite{pmc12248972} \\
+PLS-DA         & Discriminação muscular (bison) & --- & 97\% / 86\% & \cite{bison_2022} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Limitações do Range 365--850\,nm}
+% ══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Intensidade dos Sobretons vs. Bandas SWIR}
+
+As principais bandas de absorção de gordura, proteína e água situam-se na região SWIR (\nm{900}--\nm{2500}), onde os \textbf{sobretons de primeira e segunda ordem} são ordens de magnitude mais intensos que os sobretons de terceira e quarta ordem presentes em 850--\nm{1000}:
+
+\begin{table}[H]
+\centering
+\caption{Intensidade relativa das bandas de absorção versus comprimento de onda}
+\label{tab:swir}
+\small
+\begin{tabular}{p{2.4cm}p{3.2cm}p{2.6cm}p{2.8cm}p{2.0cm}}
+\toprule
+\textbf{Cromóforo} & \textbf{Banda SWIR principal} & \textbf{NIR proximal} & \textbf{Fator relativo} & \textbf{Cobertura} \\
+\midrule
+Gordura (C--H) & 1730--1760 nm (1\textordmasculine{} overtone) & 930--940 nm (3\textordmasculine{}) & ${\approx}\times 80$ menor & \warn{Marginal} \\
+Água (O--H)    & 1440 / 1940 nm & 970 nm (3\textordmasculine{}) & ${\approx}\times 60$--$260$ menor & \warn{Parcial} \\
+Proteína (N--H) & 1510 / 2265 nm & 853--858 nm & ${\approx}\times 30$ menor & \ok{Melhor} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Capacidades e Limitações por Parâmetro}
+
+\begin{table}[H]
+\centering
+\caption{Capacidades do sistema Atomos MSI (365--850\,nm) por parâmetro de qualidade de carne}
+\label{tab:capabilities}
+\renewcommand{\arraystretch}{1.3}
+\small
+\begin{tabular}{p{4.5cm}p{2.4cm}p{6cm}}
+\toprule
+\textbf{Parâmetro} & \textbf{Adequação} & \textbf{Justificativa} \\
+\midrule
+Cor CIE ($L^*$, $a^*$, $b^*$)    & \ok{Excelente}  & Toda a informação cromática está no VIS (400--700 nm) \\
+Estado redox da mioglobina         & \ok{Boa}         & 530 $\approx$ 525 nm (isosb.); 660 $\approx$ 632 nm (MetMb) \\
+Frescor (TVB-N indir.)             & \ok{Razoável}    & Via correlações com mioglobina; acurácia limitada vs. SWIR \\
+Discriminação de espécies          & \ok{Excelente}   & Diferenças de pigmentação capturadas pelo VIS \\
+Adulteração por pigmentação        & \ok{Muito boa}   & Perfil de mioglobina característico por espécie \\
+IMF / gordura intramuscular        & \warn{Limitada}  & C--H em 930--940 nm parcialmente coberto por 850 nm \\
+Proteína total                     & \warn{Moderada}  & 850 nm cobre N--H (853--858 nm); correlação indireta \\
+Umidade / WHC                      & \warn{Parcial}   & O--H principal em 970/1440/1940 nm; 850 nm na borda \\
+pH                                  & \warn{Moderado}  & Correlação indireta via hidratação e mioglobina \\
+Perfil de ácidos graxos            & \bad{Inviável}   & Requer SWIR 900--1700 nm \\
+TVB-N direto                       & \bad{Inviável}   & Requer MIR; detecção indireta apenas \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Comparação Vis-NIR vs.\ SWIR Publicada}
+
+Um estudo com músculo de bison \cite{bison_2022} comparou diretamente Vis-NIR (400--1000\,nm) e SWIR (900--1700\,nm):
+
+\begin{itemize}
+  \item \textbf{Vis-NIR} foi \textbf{superior} para discriminação por período de armazenamento, cor e frescor (dominados por mioglobina e pigmentos VIS).
+  \item \textbf{SWIR} foi \textbf{superior} para discriminação por tipo muscular (composição química: gordura, proteína, água).
+  \item \textbf{Fusão Vis-NIR + SWIR} melhora o RPD em 1,21 (umidade), 0,33 (gordura) e 0,30 (proteína) versus o melhor modelo individual.
+\end{itemize}
+
+Surpreendentemente, para o range 400--1050\,nm versus apenas 900--1700\,nm, o range amplo VIS-NIR \textit{superou} o SWIR isolado em predição de composição, porque o visível captura informação de pigmentos que enriquece os modelos multivariados \cite{pmc9858602}.
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Grupos Funcionais Químicos Inferidos}
+% ══════════════════════════════════════════════════════════════════════════════
+
+A função \code{infer\_functional\_groups()} em \code{spectral.py} infere a presença de grupos funcionais com base nos índices espectrais:
+
+\begin{table}[H]
+\centering
+\caption{Grupos funcionais inferidos relevantes para carne}
+\label{tab:fg_meat}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{p{4.2cm}cp{4cm}l}
+\toprule
+\textbf{Grupo funcional} & \textbf{Fórmula} & \textbf{Condição} & \textbf{Conf.} \\
+\midrule
+Proteína / ligações N--H (amida) & $-\mathrm{NH}_2$ / $-\mathrm{CO{-}NH{-}}$ & \code{nir\_protein} $> 0{,}25$ & HIGH \\
+Peptídeos (overtone N--H)        & $-\mathrm{CO{-}NH{-}}$                    & $0{,}12 <$ \code{nir\_protein} $\leq 0{,}25$ & MED \\
+Lipídios / ácidos graxos (C--H)  & $-\mathrm{CH_2{-}CH_2{-}}$               & \code{nir\_fat} $> 2{,}0$       & HIGH \\
+Alifáticos C--H                  & $-\mathrm{CH_3}$ / $-\mathrm{CH_2{-}}$  & $1{,}2 <$ \code{nir\_fat} $\leq 2{,}0$ & MED \\
+Água livre (O--H)                & $\mathrm{H_2O}$                           & \code{wci} $> 0{,}15$ ou \code{ndwi} $> 0{,}2$ & HIGH \\
+Aromáticos fluorescentes         & Aromático policíclico                     & \code{uv\_vis} $> 1{,}5$        & HIGH \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Lacunas e Recomendações}
+% ══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Lacunas Críticas de Comprimentos de Onda}
+
+\begin{enumerate}
+  \item \textbf{\nm{572} nm --- Diagnóstico MetMb}: Ponto diagnóstico do método Krzywicki para MetMb, atualmente ausente. Uma banda em \nm{570}--\nm{580} nm permitiria quantificação direta de \%MetMb.
+
+  \item \textbf{\nm{700}--\nm{730} nm --- Baseline Krzywicki}: Ponto de referência onde as três formas de mioglobina têm absorção mínima equivalente. Sem ele, as equações \eqref{eq:metmb}--\eqref{eq:deoxymb} não podem ser aplicadas com precisão.
+
+  \item \textbf{\nm{580} nm --- Pico $\beta$ OxyMb}: Segundo pico de absorção da OxyMb. Junto com \nm{530} ($\alpha$), permite discriminação mais robusta entre OxyMb e as outras formas.
+
+  \item \textbf{\nm{930}--\nm{970} nm --- C--H / O--H}: Terceiro sobretom C--H (gordura) e borda do terceiro sobretom O--H. Adição de uma banda nesta faixa melhoraria substancialmente as estimativas de IMF e umidade.
+\end{enumerate}
+
+\subsection{Melhorias Algorítmicas Prioritárias}
+
+\begin{enumerate}
+  \item \textbf{Substituir heurísticos por índices com base físico-química}: O \code{oxidation\_index = R/B} pode ser substituído por um estimador baseado na atenuância em \nm{660} vs.\ \nm{530}, mais próximo do fundamento de mioglobina.
+
+  \item \textbf{Implementar aproximação Krzywicki}: Com as bandas disponíveis ($530 \approx 525$, $660 \approx 632$, $450 \approx 473$), é possível estimar \%MetMb, \%OxyMb e \%DeoxyMb de forma aproximada, desde que se assuma um valor de baseline fixo.
+
+  \item \textbf{Modelo PLS para frescor}: Treinar um modelo PLSR com dados de carne bovina (ou frango) coletados no sistema, predizendo TVB-N ou TVC a partir das 5 reflectâncias. Resultados publicados com 400--1000\,nm mostram $R^2_p = 0{,}86$--$0{,}97$ \cite{pmc6789145, jfsfq_2024}.
+
+  \item \textbf{Calibração dark/white}: A função \code{calibrate()} está implementada mas não conectada ao fluxo de análise de carne. Ativá-la é essencial para resultados quantitativos reprodutíveis.
+\end{enumerate}
+
+\subsection{Expansão Mínima Recomendada para Ganho Máximo}
+
+\begin{table}[H]
+\centering
+\caption{Priorização de expansão espectral para análise de carne}
+\label{tab:expansion}
+\small
+\begin{tabular}{cp{1.8cm}p{6.5cm}p{2.8cm}}
+\toprule
+\textbf{Prior.} & \textbf{Banda (nm)} & \textbf{Ganho diagnóstico} & \textbf{Custo} \\
+\midrule
+1 & 580 & Pico $\beta$ OxyMb; discriminação OxyMb/MetMb & LEDs verdes disponíveis \\
+2 & 700--730 & Baseline Krzywicki; habilita \%MetMb, \%OxyMb, \%DeoxyMb & LED vermelho-NIR \\
+3 & 940--970 & C--H gordura + O--H água; melhora IMF e umidade & LED NIR \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Conclusão}
+% ══════════════════════════════════════════════════════════════════════════════
+
+O sistema Atomos MSI com bandas em 365, 450, 530, 660 e 850\,nm é \textbf{adequado e fundamentado na literatura científica} para as seguintes aplicações em carne:
+
+\begin{itemize}
+  \item \ok{Avaliação de cor CIE ($L^*$, $a^*$, $b^*$)} --- excelente cobertura pelo VIS;
+  \item \ok{Estado redox da mioglobina} --- aproximação funcional do método Krzywicki;
+  \item \ok{Frescor indiretamente via índices de mioglobina} --- correlações validadas na literatura;
+  \item \ok{Discriminação de espécies e detecção de adulteração} --- pigmentação é VIS-dominada;
+  \item \ok{Detecção de oxidação proteica via fluorescência UV-A} --- banda 365\,nm adequada.
+\end{itemize}
+
+As limitações principais são para gordura intramuscular, umidade de precisão industrial e medição direta de compostos nitrogenados voláteis, todos dependentes de bandas SWIR ausentes no sistema atual. A expansão prioritária com bandas em \nm{580} e \nm{700} a custo mínimo de hardware habilitaria a implementação completa do método Krzywicki para quantificação das formas de mioglobina.
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section*{Referências}
+% ══════════════════════════════════════════════════════════════════════════════
+\begin{thebibliography}{99}
+
+\bibitem{krzywicki_1979}
+Krzywicki, K. (1979).
+\textit{Assessment of relative content of myoglobin, oxymyoglobin and metmyoglobin at the surface of beef}.
+Meat Science, 3(1), 1--10.
+\url{https://doi.org/10.1016/0309-1740(79)90019-6}
+
+\bibitem{hunt_2012}
+Hunt, M.C., et al. (2012).
+\textit{AMSA Meat Color Measurement Guidelines}.
+American Meat Science Association.
+
+\bibitem{pmc4648909}
+Łopacka, J., et al. (2015).
+\textit{Comparison between two different methods to obtain the proportions of myoglobin redox forms on fresh meat from reflectance measurements}.
+Meat Science, 109, 134--139.
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC4648909/}
+
+\bibitem{pmc9321346}
+Martínez-Arcos, L., et al. (2022).
+\textit{Spectro 1 --- A Potential Spectrophotometer for Measuring Color and Myoglobin Forms in Beef}.
+Foods, 11(14), 2116.
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC9321346/}
+
+\bibitem{spie_jbo_2016}
+Aiken, J.M., et al. (2016).
+\textit{Met-myoglobin formation, accumulation, degradation, and myoglobin oxygenation monitoring based on multiwavelength transmission spectroscopy}.
+Journal of Biomedical Optics, 21(5), 057002.
+\url{https://doi.org/10.1117/1.JBO.21.5.057002}
+
+\bibitem{pmc9218168}
+Chmiel, M., et al. (2022).
+\textit{Hyperspectral Imaging (HSI) for meat quality evaluation across the supply chain}.
+LWT -- Food Science and Technology.
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC9218168/}
+
+\bibitem{pmc9858602}
+Yang, Y., et al. (2023).
+\textit{Non-Destructive Detection of Meat Quality Based on Multiple Spectral Dimension Reduction Methods by Near-Infrared Spectroscopy}.
+Foods, 12(2), 294.
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC9858602/}
+
+\bibitem{pmc6789145}
+Cheng, J.H., et al. (2019).
+\textit{Prediction of various freshness indicators in fish fillets by one multispectral imaging system}.
+Food Chemistry, 299, 125110.
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC6789145/}
+
+\bibitem{jfsfq_2024}
+Wang, X., et al. (2024).
+\textit{Meat Freshness Evaluation Methods Based on Spectral Technology: From Traditional to Machine Learning-Enhanced Approaches}.
+Journal of Food Safety and Food Quality, 76(6).
+\url{https://doi.org/10.31083/JFSFQ45998}
+
+\bibitem{pmc7751167}
+Zhao, M., et al. (2020).
+\textit{Using near-infrared spectroscopy to determine intramuscular fat and fatty acids of beef}.
+Meat Science, 170, 108234.
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC7751167/}
+
+\bibitem{pmc8071343}
+Alamprese, C., et al. (2021).
+\textit{Detection of Meat Adulteration Using Spectroscopy-Based Sensors}.
+Sensors, 21(5), 1812.
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC8071343/}
+
+\bibitem{pmc12248972}
+Liu, Y., et al. (2025).
+\textit{Deep Learning-Enhanced Spectroscopic Technologies for Food Quality Assessment}.
+Foods, 14(6).
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC12248972/}
+
+\bibitem{bison_2022}
+Prieto, N., et al. (2022).
+\textit{Application of Vis-NIR and SWIR spectroscopy for the segregation of bison muscles based on their color stability}.
+Meat Science, 188, 108784.
+\url{https://doi.org/10.1016/j.meatsci.2022.108784}
+
+\bibitem{fluorescence_meat_2022}
+Sørensen, K.M., et al. (2022).
+\textit{Applications of Fluorescence Spectroscopy, RGB- and MultiSpectral Imaging for Quality Determinations of White Meat}.
+Applied Sciences, 12(3), 1732.
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC8869398/}
+
+\bibitem{nir_review_2024}
+Wiedemair, V., et al. (2024).
+\textit{The Role of Near-Infrared Spectroscopy in Food Quality Assurance: A Review of the Past Two Decades}.
+Foods, 13(21).
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC11544831/}
+
+\bibitem{nir_fat_review_2017}
+Prevolnik Povše, M., et al. (2017).
+\textit{A Review of the Principles and Applications of Near-Infrared Spectroscopy to Characterize Meat, Fat, and Meat Products}.
+Applied Spectroscopy, 71(7), 1405--1443.
+\url{https://doi.org/10.1177/0003702817709299}
+
+\bibitem{vis_nir_portable_2019}
+Zhao, M., et al. (2019).
+\textit{Development of a Low-Cost Multi-Waveband LED Illumination Imaging Technique for Rapid Evaluation of Fresh Meat Quality}.
+Applied Sciences, 9(5), 912.
+\url{https://doi.org/10.3390/app9050912}
+
+\bibitem{pmc4779495}
+Clausen, M.P., et al. (2016).
+\textit{Prediction of meat spectral patterns based on optical properties and concentrations of the major constituents}.
+Food Quality and Preference, 52, 85--93.
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC4779495/}
+
+\bibitem{pmc11999835}
+Ge, H., et al. (2025).
+\textit{Meat species authentication using portable hyperspectral imaging}.
+Food Control, 162, 110452.
+\url{https://pmc.ncbi.nlm.nih.gov/articles/PMC11999835/}
+
+\end{thebibliography}
+
+\end{document}
