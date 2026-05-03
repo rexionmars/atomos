@@ -59,12 +59,29 @@ export interface PySoil {
 }
 
 export interface PyMeat {
-  oxidation_index: number; water_proxy: number; fat_proxy: number;
-  uv_fluorescence_index: number; browning_index: number;
-  redness_proxy: number; protein_denatur_proxy: number;
+  // Heuristic spectral indices
+  oxidation_index: number;
+  water_proxy: number;
+  fat_proxy: number;
+  uv_fluorescence_index: number;
+  browning_index: number;
+  redness_proxy: number;
+  protein_denatur_proxy: number;
+  // Krzywicki-approximated myoglobin redox forms
+  pct_oxymyoglobin: number;
+  pct_metmyoglobin: number;
+  pct_deoxymyoglobin: number;
+  // Colour stability
+  color_stability_index: number;
+  cie_a_star_proxy: number;
+  // TVB-N proxy
+  tvbn_freshness_ratio: number;
+  // Classification + estimates
   freshness_class: string;
-  water_pct: number; fat_pct: number;
-  freshness_pct: number; ph_estimate: number;
+  water_pct: number;
+  fat_pct: number;
+  freshness_pct: number;
+  ph_estimate: number;
 }
 
 export interface PyFullAnalysis {

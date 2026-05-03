@@ -712,28 +712,53 @@ const AppliedAnalysisPage: React.FC = () => {
                   sampleMode === 'meat' ? 'border-red-400/40 text-red-400' : 'border-msi-border text-msi-muted/40'
                 }`}>{sampleMode === 'meat' ? 'Active' : 'Inactive'}</span>
               </div>
+
+              {/* Myoglobin redox forms — Krzywicki approximation */}
               <div className="flex flex-col gap-1">
-                <Gauge label="Oxidation Idx"  value={meatIdx.oxidationIndex}      lo={0}  hi={4}  colorLo="#14b814" colorHi="#c82814" precision={3} />
-                <Gauge label="Water Proxy"    value={meatIdx.waterProxy}           lo={0}  hi={1}  colorHi="#38bdf8" precision={3} />
-                <Gauge label="Fat Proxy"      value={meatIdx.fatProxy}             lo={0}  hi={1}  colorHi="#fcd34d" precision={3} />
-                <Gauge label="UV Fluoresc."   value={meatIdx.uvFluorescenceIndex}  lo={0}  hi={3}  colorHi="#a78bfa" precision={3} />
-                <Gauge label="Browning Idx"   value={meatIdx.browningIndex}        lo={-1} hi={1}  colorLo="#16a34a" colorHi="#92400e" precision={3} />
-                <Gauge label="Redness a*"     value={meatIdx.rednessProxy}         lo={-20} hi={60} colorLo="#64748b" colorHi="#dc2626" precision={1} />
+                <span className="text-[8px] font-mono text-msi-muted/60 uppercase tracking-wider">Myoglobin Redox (Krzywicki approx.)</span>
+                <Gauge label="OxyMb %"    value={meatIdx.pctOxymyoglobin}    lo={0} hi={100} unit="%" colorLo="#7f1d1d" colorHi="#ef4444" precision={1} />
+                <Gauge label="MetMb %"    value={meatIdx.pctMetmyoglobin}    lo={0} hi={100} unit="%" colorLo="#1c1917" colorHi="#92400e" precision={1} />
+                <Gauge label="DeoxyMb %"  value={meatIdx.pctDeoxymyoglobin}  lo={0} hi={100} unit="%" colorLo="#1e1b4b" colorHi="#7c3aed" precision={1} />
               </div>
+
+              {/* Colour & freshness indices */}
+              <div className="pt-1 border-t border-msi-border flex flex-col gap-1">
+                <span className="text-[8px] font-mono text-msi-muted/60 uppercase tracking-wider">Colour &amp; Freshness Indices</span>
+                <Gauge label="TVB-N ratio"        value={meatIdx.tvbnFreshnessRatio}   lo={0}   hi={3}   colorLo="#ef4444" colorHi="#22c55e" precision={3} />
+                <Gauge label="Oxidation A660/530" value={meatIdx.oxidationIndex}        lo={0}   hi={2}   colorLo="#22c55e" colorHi="#c82814" precision={3} />
+                <Gauge label="Colour Stability"   value={meatIdx.colorStabilityIndex}  lo={0}   hi={4}   colorLo="#22c55e" colorHi="#92400e" precision={3} />
+                <Gauge label="CIE a* (proxy)"     value={meatIdx.cieAStarProxy}        lo={-10} hi={50}  colorLo="#64748b" colorHi="#dc2626" precision={1} />
+                <Gauge label="UV Fluoresc."        value={meatIdx.uvFluorescenceIndex}  lo={0}   hi={3}   colorHi="#a78bfa" precision={3} />
+                <Gauge label="Browning Idx"        value={meatIdx.browningIndex}        lo={-1}  hi={1}   colorLo="#16a34a" colorHi="#92400e" precision={3} />
+              </div>
+
+              {/* Compositional proxies */}
+              <div className="pt-1 border-t border-msi-border flex flex-col gap-1">
+                <span className="text-[8px] font-mono text-msi-muted/60 uppercase tracking-wider">Compositional Proxies</span>
+                <Gauge label="Water Proxy"        value={meatIdx.waterProxy}           lo={0}  hi={1}  colorHi="#38bdf8" precision={3} />
+                <Gauge label="Fat Proxy"          value={meatIdx.fatProxy}             lo={0}  hi={1}  colorHi="#fcd34d" precision={3} />
+                <Gauge label="Protein Denat."     value={meatIdx.proteinDenaturProxy}  lo={-1} hi={1}  colorLo="#22c55e" colorHi="#7c3aed" precision={3} />
+              </div>
+
+              {/* Estimates */}
               <div className="pt-1 border-t border-msi-border flex flex-col gap-1">
                 <span className="text-[8px] font-mono text-msi-muted/60 uppercase tracking-wider">Estimates (uncalibrated)</span>
-                <Gauge label="Water"      value={meatEst.water_pct}     lo={50} hi={80}  unit="%" colorHi="#38bdf8" precision={1} />
-                <Gauge label="Fat"        value={meatEst.fat_pct}       lo={0}  hi={30}  unit="%" colorHi="#fcd34d" precision={1} />
-                <Gauge label="Freshness"  value={meatEst.freshness_pct} lo={0}  hi={100} unit="%" colorLo="#ef4444" colorHi="#22c55e" precision={0} />
-                <Gauge label="pH (est.)"  value={meatEst.ph_estimate ?? 0} lo={5.4} hi={6.8}   colorLo="#10b981" colorHi="#e11d48" precision={2} />
+                <Gauge label="Water"     value={meatEst.water_pct}        lo={50} hi={80}  unit="%" colorHi="#38bdf8" precision={1} />
+                <Gauge label="Fat"       value={meatEst.fat_pct}          lo={0}  hi={30}  unit="%" colorHi="#fcd34d" precision={1} />
+                <Gauge label="Freshness" value={meatEst.freshness_pct}    lo={0}  hi={100} unit="%" colorLo="#ef4444" colorHi="#22c55e" precision={0} />
+                <Gauge label="pH (est.)" value={meatEst.ph_estimate ?? 0} lo={5.4} hi={6.8}         colorLo="#10b981" colorHi="#e11d48" precision={2} />
               </div>
-              <div className="flex items-center gap-2">
+
+              {/* Freshness badge */}
+              <div className="flex items-center gap-2 pt-1">
                 <span className="text-[7px] font-mono text-msi-muted/50">Freshness:</span>
-                <span className={`text-[8px] font-mono font-semibold ${
-                  meatIdx.freshnessClass === 'Fresh'    ? 'text-green-400'  :
-                  meatIdx.freshnessClass === 'Moderate' ? 'text-amber-400'  :
-                  meatIdx.freshnessClass === 'Degraded' ? 'text-red-400'    : 'text-msi-muted'
+                <span className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded ${
+                  meatIdx.freshnessClass === 'Fresh'    ? 'bg-green-900/40 text-green-400 border border-green-700/40'  :
+                  meatIdx.freshnessClass === 'Moderate' ? 'bg-amber-900/40 text-amber-400 border border-amber-700/40'  :
+                  meatIdx.freshnessClass === 'Degraded' ? 'bg-red-900/40 text-red-400 border border-red-700/40'        :
+                  'text-msi-muted border border-msi-border'
                 }`}>{meatIdx.freshnessClass}</span>
+                <span className="text-[7px] font-mono text-msi-muted/40">TVB-N ratio: {meatIdx.tvbnFreshnessRatio.toFixed(2)}</span>
               </div>
             </div>
 

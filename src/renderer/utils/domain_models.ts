@@ -119,35 +119,37 @@ export function estimateSoilProperties(idx: SoilIndices): SoilEstimates {
 // ── Meat / food indices ───────────────────────────────────────────────────────
 
 export interface MeatIndices {
-  // Myoglobin oxidation: oxymyoglobin (OxyMb) red; metmyoglobin (MetMb) brown
-  // Oxidation Index OI = R_Red / R_Blue  (higher → more oxidized/browning)
-  oxidationIndex:      number; // 0-6
+  // ── Absorbance-based oxidation (A660/A530) ──────────────────────────────────
+  // MetMb absorbs at 632 nm, OxyMb at 543 nm.
+  // Higher ratio → more MetMb → more oxidised.
+  oxidationIndex:      number; // 0-4, absorbance ratio A660/A530
 
-  // Water content proxy via IR absorption (O-H overtone ~970nm)
-  // WC = 1 - R_IR   (IR strongly absorbed by free water)
-  waterProxy:          number; // 0-1, higher = wetter
+  // ── Water / fat / protein proxies ───────────────────────────────────────────
+  waterProxy:          number; // 0-1, 1 - IR (O-H overtone ~970 nm)
+  fatProxy:            number; // 0-3, IR/(R+G) — C-H overtone proxy
+  uvFluorescenceIndex: number; // 0-5, UV/R — oxidation metabolites (365 nm)
+  browningIndex:       number; // -1 to 1, (R-G)/(R+G) — surface browning
+  rednessProxy:        number; // -50 to 100, a* proxy
+  proteinDenaturProxy: number; // -1 to 1, (G-IR)/(G+IR) — denaturation
 
-  // Fat content proxy: fat scatters uniformly → flatter spectrum
-  // FI = IR / (Red + Green)  — C-H overtone at 928-940nm elevates NIR
-  fatProxy:            number; // 0-3, higher = more fat-like
+  // ── Krzywicki-approximated myoglobin redox forms ─────────────────────────────
+  // Approximation: Green(530)≈525 nm, Blue(450)≈473 nm, IR(850)≈700 nm baseline.
+  pctOxymyoglobin:    number; // % OxyMb — bright red, fresh surface
+  pctMetmyoglobin:    number; // % MetMb — brown, oxidised
+  pctDeoxymyoglobin:  number; // % DeoxyMb — purple, interior / vacuum pack
 
-  // Freshness via UV fluorescence (microbial metabolites fluoresce at 365nm)
-  // Higher UV_F relative to Red = microbial contamination signal
-  uvFluorescenceIndex: number; // 0-5
+  // ── Colour stability ─────────────────────────────────────────────────────────
+  // R660/R530: lower = more stable red colour (OxyMb dominant).
+  colorStabilityIndex: number; // 0-6
+  // CIE a* proxy: 60*(R-B) + 20*(R-G).
+  cieAStarProxy:       number; // typically -20 to 60
 
-  // Surface browning (Maillard / oxidation)
-  // BI_meat = (R_Red - R_Green) / (R_Red + R_Green)
-  browningIndex:       number; // -1 to 1, higher = more browning
+  // ── TVB-N freshness ratio ───────────────────────────────────────────────────
+  // Absorbance ratio A530/A660 ≈ A576/A540 from literature.
+  // Fresh ≈ 2.7, sub-fresh ≈ 1.4, degraded < 1.0.
+  tvbnFreshnessRatio:  number; // 0-4
 
-  // Redness (Minkowski-like): key quality parameter for red meat
-  // a* proxy ≈ 100 × (R_Red - R_Green) / (R_Red + R_Green + R_Blue)
-  rednessProxy:        number; // -50 to 100
-
-  // Protein denaturation proxy via NIR 910nm absorption
-  // PD = (R_Green - R_IR) / (R_Green + R_IR) — denatured protein absorbs less IR
-  proteinDenaturProxy: number; // -1 to 1, higher = more denaturation (cooked/degraded)
-
-  // Freshness classification
+  // ── Classification ──────────────────────────────────────────────────────────
   freshnessClass: 'Fresh' | 'Moderate' | 'Degraded' | 'Unknown';
 }
 
@@ -155,16 +157,18 @@ export function computeMeatIndices(s: Partial<Spectrum>): MeatIndices {
   const uv = get(s, 'UV'), b = get(s, 'Blue'), g = get(s, 'Green');
   const r  = get(s, 'Red'), ir = get(s, 'IR');
 
-  const oxidationIndex = b > 0.01 ? Math.min(6, r / b) : 0;
+  // Atenuância (absorbância de reflectância)
+  const absv = (v: number) => -Math.log(Math.max(v, 1e-4));
+  const Ag = absv(g), Ab = absv(b), Ar = absv(r), Air = absv(ir);
 
-  // O-H overtone (~970nm) → IR absorption increases with water content
+  // Oxidation: A660/A530 (MetMb absorbs at 632 nm, OxyMb at 543 nm)
+  const oxidationIndex = Ag > 1e-4 ? Math.min(4, Ar / Ag) : 1.0;
+
   const waterProxy = Math.max(0, 1 - ir);
 
-  // C-H overtone at 928-940nm → fat scatters NIR uniformly, raising IR
   const rg_denom = r + g + 0.001;
   const fatProxy = Math.min(3, ir / rg_denom);
 
-  // Microbial metabolites (indole, skatole) fluoresce at 365nm excitation
   const uvFluorescenceIndex = r > 0.01 ? Math.min(5, uv / r) : 0;
 
   const bg_denom = r + g;
@@ -173,23 +177,47 @@ export function computeMeatIndices(s: Partial<Spectrum>): MeatIndices {
   const rgb_sum = r + g + b + 0.001;
   const rednessProxy = 100 * (r - g) / rgb_sum;
 
-  // Protein denaturation: native protein has high IR reflectance (~910nm);
-  // denaturation unfolds structure → reduced NIR reflectance → Green rises vs IR
   const gi_denom = g + ir;
   const proteinDenaturProxy = gi_denom > 0 ? (g - ir) / gi_denom : 0;
 
-  // Freshness heuristic — combines oxidation, UV-F and protein denaturation
+  // Krzywicki approximation: Green(530)≈525 nm, Blue(450)≈473 nm, IR(850)≈700 nm
+  const A700 = Air;
+  const denom = Ag - A700;
+  let pctMet = 33.3, pctDeoxy = 33.3;
+  if (Math.abs(denom) > 1e-4) {
+    pctMet   = Math.max(0, Math.min(100, (1.395 - (Ag - A700) / denom) * 100));
+    pctDeoxy = Math.max(0, Math.min(100, 2.375 * (1 - (Ab - A700) / denom) * 100));
+  }
+  const pctOxy_raw = Math.max(0, 100 - pctMet - pctDeoxy);
+  const total = pctOxy_raw + pctMet + pctDeoxy;
+  const pctOxymyoglobin   = total > 0 ? (pctOxy_raw / total) * 100 : 33.3;
+  const pctMetmyoglobin   = total > 0 ? (pctMet     / total) * 100 : 33.3;
+  const pctDeoxymyoglobin = total > 0 ? (pctDeoxy   / total) * 100 : 33.3;
+
+  // Colour stability: R660/R530 — lower = more stable red
+  const colorStabilityIndex = g > 0.01 ? Math.min(6, r / g) : 0;
+
+  // CIE a* proxy
+  const cieAStarProxy = 60 * (r - b) + 20 * (r - g);
+
+  // TVB-N freshness ratio: A530/A660 (Fresh ≈ 2.7, sub-fresh ≈ 1.4, degraded < 1.0)
+  const tvbnFreshnessRatio = Ar > 1e-4 ? Math.min(5, Ag / Ar) : 1.0;
+
+  // Freshness classification (thresholds calibrated to 5-band approximation)
   let freshnessClass: MeatIndices['freshnessClass'] = 'Unknown';
-  if (oxidationIndex < 1.8 && uvFluorescenceIndex < 1.2 && proteinDenaturProxy < 0.1)
+  if (tvbnFreshnessRatio > 1.8 && oxidationIndex < 0.5 && uvFluorescenceIndex < 1.2 && proteinDenaturProxy < 0.1)
     freshnessClass = 'Fresh';
-  else if (oxidationIndex < 2.8 && uvFluorescenceIndex < 2.0)
+  else if (tvbnFreshnessRatio > 1.0 && oxidationIndex < 0.9 && uvFluorescenceIndex < 2.0)
     freshnessClass = 'Moderate';
-  else if (oxidationIndex >= 2.8 || uvFluorescenceIndex >= 2.0 || proteinDenaturProxy > 0.25)
+  else
     freshnessClass = 'Degraded';
 
   return {
     oxidationIndex, waterProxy, fatProxy, uvFluorescenceIndex,
-    browningIndex, rednessProxy, proteinDenaturProxy, freshnessClass,
+    browningIndex, rednessProxy, proteinDenaturProxy,
+    pctOxymyoglobin, pctMetmyoglobin, pctDeoxymyoglobin,
+    colorStabilityIndex, cieAStarProxy, tvbnFreshnessRatio,
+    freshnessClass,
   };
 }
 
