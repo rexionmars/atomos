@@ -146,6 +146,7 @@ class SoilOut(BaseModel):
 
 
 class MeatOut(BaseModel):
+    # Heuristic spectral indices
     oxidation_index: float
     water_proxy: float
     fat_proxy: float
@@ -153,6 +154,16 @@ class MeatOut(BaseModel):
     browning_index: float
     redness_proxy: float
     protein_denatur_proxy: float
+    # Krzywicki-approximated myoglobin redox forms
+    pct_oxymyoglobin: float
+    pct_metmyoglobin: float
+    pct_deoxymyoglobin: float
+    # Colour stability
+    color_stability_index: float
+    cie_a_star_proxy: float
+    # TVB-N proxy
+    tvbn_freshness_ratio: float
+    # Classification + estimates
     freshness_class: str
     water_pct: float
     fat_pct: float
