@@ -229,9 +229,9 @@ def _build_full_response(
     # Sample mode
     mode = detect_sample_mode(mean_spec)
 
-    # Domain models
-    soil = analyze_soil(mean_spec) if mode in ("soil", "unknown") else None
-    meat = analyze_meat(mean_spec) if mode in ("meat", "unknown") else None
+    # Domain models — always compute both; the UI decides which to surface
+    soil = analyze_soil(mean_spec)
+    meat = analyze_meat(mean_spec)
 
     # ROI
     roi_spec: dict[str, float] | None = None
@@ -327,8 +327,8 @@ async def analyse_spectrum(req: AnalyseSpectrumRequest):
     fg    = infer_functional_groups(idx)
     mats  = classify_material(s)
     mode  = detect_sample_mode(s)
-    soil  = analyze_soil(s) if mode in ("soil", "unknown") else None
-    meat  = analyze_meat(s) if mode in ("meat", "unknown") else None
+    soil  = analyze_soil(s)
+    meat  = analyze_meat(s)
     snv   = snv_normalize(s)
     absor = to_absorbance(s)
 
@@ -398,8 +398,8 @@ async def analyse_roi(req: AnalyseSessionRequest):
     fg    = infer_functional_groups(idx)
     mats  = classify_material(roi_spec)
     mode  = detect_sample_mode(roi_spec)
-    soil  = analyze_soil(roi_spec) if mode in ("soil", "unknown") else None
-    meat  = analyze_meat(roi_spec) if mode in ("meat", "unknown") else None
+    soil  = analyze_soil(roi_spec)
+    meat  = analyze_meat(roi_spec)
 
     return {
         "roi": roi,

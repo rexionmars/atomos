@@ -41,9 +41,13 @@ MATERIAL_SIGNATURES = [
     # Biological
     {"name": "Human Skin (Light)",   "sig": [0.10, 0.28, 0.48, 0.70, 0.78], "mode": "unknown"},
     {"name": "Human Skin (Dark)",    "sig": [0.05, 0.15, 0.28, 0.45, 0.60], "mode": "unknown"},
-    # Food
+    # Food — meat
     {"name": "Fresh Red Meat",       "sig": [0.05, 0.12, 0.20, 0.55, 0.45], "mode": "meat"},
     {"name": "Oxidised Meat",        "sig": [0.06, 0.22, 0.30, 0.42, 0.40], "mode": "meat"},
+    {"name": "Degraded Meat",        "sig": [0.08, 0.25, 0.35, 0.28, 0.30], "mode": "meat"},
+    {"name": "Fresh Poultry",        "sig": [0.10, 0.28, 0.42, 0.48, 0.52], "mode": "meat"},
+    {"name": "Oxidised Poultry",     "sig": [0.12, 0.35, 0.52, 0.38, 0.42], "mode": "meat"},
+    {"name": "Degraded Poultry",     "sig": [0.18, 0.48, 0.62, 0.32, 0.28], "mode": "meat"},
     {"name": "Organic Dye/UV-F",     "sig": [0.80, 0.30, 0.25, 0.20, 0.15], "mode": "forensic_document"},
 ]
 

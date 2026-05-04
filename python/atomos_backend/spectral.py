@@ -144,8 +144,8 @@ def snv_normalize(spectrum: Spectrum) -> Spectrum:
 
 
 def to_absorbance(spectrum: Spectrum) -> Spectrum:
-    """Beer–Lambert: A(λ) = -log(R(λ)). Input: reflectance 0-1."""
-    return {k: float(-math.log(max(v, 1e-6))) for k, v in spectrum.items()}
+    """Beer–Lambert: A(λ) = -log10(R(λ)). Input: reflectance 0-1."""
+    return {k: float(-math.log10(max(v, 1e-6))) for k, v in spectrum.items()}
 
 
 # ── Band statistics ────────────────────────────────────────────────────────────
@@ -511,51 +511,45 @@ class MeatAnalysis:
 
 
 def analyze_meat(s: Spectrum) -> MeatAnalysis:
+    # IR (850 nm) is excluded from all meat indices — the on-board IR LEDs are
+    # too weak to yield reliable reflectance, so any IR value would inject noise.
     uv = s.get("UV", 0.0); b = s.get("Blue", 0.0)
     g  = s.get("Green", 0.0); r = s.get("Red", 0.0)
-    ir = s.get("IR", 0.0)
 
-    # ── Heuristic indices ─────────────────────────────────────────────────────
-    # oxidation_index: absorbance-based A660/A530 — MetMb absorbs strongly at
-    # 632 nm; OxyMb absorbs strongly at 543 nm.  Higher ratio → more MetMb.
-    # Using reflectance-derived atenuância so the index is physically grounded.
+    # ── Heuristic indices (VIS + UV only) ────────────────────────────────────
     def _A(refl: float) -> float:
-        return -math.log(max(refl, 1e-4))
+        return -math.log10(max(refl, 1e-4))
 
     A_Green = _A(g)
     A_Blue  = _A(b)
     A_Red   = _A(r)
-    A_IR    = _A(ir)
 
     oxidation = min(4.0, A_Red / A_Green) if A_Green > 1e-4 else 1.0
-    water     = max(0.0, 1.0 - ir)
-    fat       = min(3.0, ir / (r + g + 1e-4))
     uvf       = min(5.0, uv / r) if r > 0.01 else 0.0
     browning  = (r - g) / (r + g) if (r + g) > 0 else 0.0
     redness   = 100.0 * (r - g) / (r + g + b + 1e-4)
-    gi_denom  = g + ir
-    prot_den  = (g - ir) / gi_denom if gi_denom > 0 else 0.0
+    # Protein denaturation proxy: (G - R) / (G + R) — denatured protein shifts
+    # green reflectance down relative to red as myoglobin forms degrade.
+    gr_denom  = g + r
+    prot_den  = (g - r) / gr_denom if gr_denom > 0 else 0.0
 
-    # ── Krzywicki-approximated myoglobin redox forms ──────────────────────────
-    # Band mapping:  Green(530) ≈ 525 nm isosbestic ref + 572 nm MetMb diag
-    #                Blue(450)  ≈ 473 nm DeoxyMb diagnostic
-    #                IR(850)    ≈ 700 nm baseline (lowest myoglobin absorption)
-    # A_Green, A_Blue, A_Red, A_IR already computed above.
-    A_700   = A_IR   # IR(850) used as baseline proxy for the 700 nm reference
-
-    denom = A_Green - A_700
-    if abs(denom) > 1e-4:
-        pct_met   = max(0.0, min(100.0, (1.395 - (A_Green - A_700) / denom) * 100.0))
-        pct_deoxy = max(0.0, min(100.0, 2.375 * (1.0 - (A_Blue - A_700) / denom) * 100.0))
+    # ── Myoglobin redox partitioning (absorbance-ratio method) ───────────────
+    # Krzywicki (1979) requires 473/525/572/700 nm — not available here.
+    # Instead we use absorbance ratios between our bands, which capture the same
+    # spectral discrimination physics without the exact wavelength match:
+    #   OxyMb  score ∝ A530/A660  — OxyMb absorbs heavily at 543 nm (Green band)
+    #   MetMb  score ∝ A660/A530  — MetMb absorbs at 632 nm (Red band)
+    #   DeoxyMb score ∝ A450/A530 — DeoxyMb absorbs at 559/430 nm (Blue band)
+    s_oxy   = min(4.0, A_Green / max(A_Red,   1e-4))
+    s_met   = min(4.0, A_Red   / max(A_Green, 1e-4))
+    s_deoxy = min(4.0, A_Blue  / max(A_Green, 1e-4))
+    total_s = s_oxy + s_met + s_deoxy
+    if total_s > 1e-6:
+        pct_oxy   = s_oxy   / total_s * 100.0
+        pct_met   = s_met   / total_s * 100.0
+        pct_deoxy = s_deoxy / total_s * 100.0
     else:
-        pct_met, pct_deoxy = 33.3, 33.3
-
-    pct_oxy = max(0.0, 100.0 - pct_met - pct_deoxy)
-    total_pct = pct_oxy + pct_met + pct_deoxy
-    if total_pct > 0:
-        pct_oxy   = pct_oxy   / total_pct * 100.0
-        pct_met   = pct_met   / total_pct * 100.0
-        pct_deoxy = pct_deoxy / total_pct * 100.0
+        pct_oxy = pct_met = pct_deoxy = 33.3
 
     # ── Colour stability ──────────────────────────────────────────────────────
     # R660/R530: high ratio = browning (MetMb); low ratio = bright red (OxyMb).
@@ -564,41 +558,37 @@ def analyze_meat(s: Spectrum) -> MeatAnalysis:
     # CIE a* proxy: 60*(R-B) + 20*(R-G) — empirical from VIS reflectance models.
     cie_a = 60.0 * (r - b) + 20.0 * (r - g)
 
-    # ── TVB-N freshness ratio ─────────────────────────────────────────────────
-    # Literature uses A576/A540 (absorbance in supernatant).
-    # Approximation: A_Green(530)/A_Red(660).
-    # In fresh meat Green absorbs more than Red → ratio > 1.
-    # As TVB-N rises, pigment degrades and ratio decreases toward 0.8 and below.
+    # ── TVB-N freshness ratio (VIS proxy) ─────────────────────────────────────
+    # Literature: A576/A540. Approximation: A530/A660 (Green/Red absorbance).
+    # Fresh meat: Green absorbs more than Red → ratio > 1.
+    # As spoilage advances, myoglobin pigment degrades → ratio falls below 1.
     tvbn_ratio = A_Green / A_Red if A_Red > 1e-4 else 1.0
 
     # ── Freshness classification ──────────────────────────────────────────────
-    # Thresholds calibrated to the 5-band Krzywicki approximation.
-    # oxidation_index (A660/A530): Fresh ≈ 0.37, Oxidised ≈ 0.72, Degraded ≈ 0.58.
-    # tvbn_ratio (A530/A660):      Fresh ≈ 2.69, Oxidised ≈ 1.39, Degraded ≈ 0.76.
-    if tvbn_ratio > 1.8 and oxidation < 0.5 and uvf < 1.2 and prot_den < 0.1:
+    # Based on VIS bands only (UV + Blue + Green + Red).
+    # oxidation_index (A660/A530): Fresh ≈ 0.37, Moderate ≈ 0.72, Degraded > 1.0
+    # tvbn_ratio (A530/A660):      Fresh ≈ 2.69, Moderate ≈ 1.39, Degraded < 0.9
+    if tvbn_ratio > 1.8 and oxidation < 0.5 and uvf < 1.2:
         freshness_class = "Fresh"
     elif tvbn_ratio > 1.0 and oxidation < 0.9 and uvf < 2.0:
         freshness_class = "Moderate"
     else:
         freshness_class = "Degraded"
 
-    # ── Estimated physical properties ─────────────────────────────────────────
-    water_pct  = max(55.0, min(80.0, water * 80.0))
-    fat_pct    = max(0.0,  min(30.0, (fat - 0.5) * 15.0 + (1.0 - water) * 10.0))
-    # Freshness score: MetMb is the primary degradation marker
-    fresh_pct  = max(0.0, min(100.0,
-        pct_oxy * 0.7            # OxyMb dominance = fresh
-        + (1.0 - pct_met / 100.0) * 20.0
-        - oxidation * 5.0
-        - uvf * 4.0
-        - prot_den * 8.0
+    # ── Estimated properties (VIS-based heuristics) ───────────────────────────
+    # Water and fat are set to None — IR-derived proxies are unreliable here.
+    fresh_pct = max(0.0, min(100.0,
+        pct_oxy * 0.6
+        + (1.0 - pct_met / 100.0) * 25.0
+        - oxidation * 8.0
+        - uvf * 3.0
     ))
-    ph_est     = max(5.4,  min(6.8, 5.5 + oxidation * 0.15 + prot_den * 0.5))
+    ph_est = max(5.4, min(6.8, 5.5 + oxidation * 0.15 + (1.0 - pct_oxy / 100.0) * 0.5))
 
     return MeatAnalysis(
         oxidation_index=oxidation,
-        water_proxy=water,
-        fat_proxy=fat,
+        water_proxy=0.0,      # IR-dependent — not computed (IR LEDs unreliable)
+        fat_proxy=0.0,        # IR-dependent — not computed
         uv_fluorescence_index=uvf,
         browning_index=browning,
         redness_proxy=redness,
@@ -610,8 +600,8 @@ def analyze_meat(s: Spectrum) -> MeatAnalysis:
         cie_a_star_proxy=round(cie_a, 2),
         tvbn_freshness_ratio=round(tvbn_ratio, 4),
         freshness_class=freshness_class,
-        water_pct=round(water_pct, 1),
-        fat_pct=round(fat_pct, 1),
+        water_pct=0.0,        # not estimated without reliable IR
+        fat_pct=0.0,          # not estimated without reliable IR
         freshness_pct=round(fresh_pct, 1),
         ph_estimate=round(ph_est, 2),
     )
