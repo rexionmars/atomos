@@ -10,4 +10,4 @@ python/models/
 python/.ossl_cache/
 python/atomos_backend/__pycache__
 docs/3DOF-Scara
-docs/REPORT
+#docs/REPORT

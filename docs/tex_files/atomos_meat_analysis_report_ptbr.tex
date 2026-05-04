@@ -1,0 +1,553 @@
+% ---------------------------------------------------------------
+% Atomos MSI — Artigo de Trabalho
+% Plataforma Robótica Multiespectral para Análise de Qualidade de Carne
+% iLCSS Working Paper Template (adaptado)
+% ---------------------------------------------------------------
+
+\PassOptionsToPackage{brazil,english}{babel}
+\documentclass[9pt,twocolumn,twoside]{ilcss}
+
+\templatetype{ilcssworkingpaper}
+
+\title{Plataforma Robótica de Imagem Multiespectral para\\
+Análise Não-Destrutiva da Qualidade de Carne e Classificação de Carcaças}
+
+\author[a,1]{Leonardi Silva Melo}
+
+\affil[a]{N\'{u}cleo de Pesquisas em Vis\~{a}o Computacional, iCEV Instituto de Ensino Superior, Teresina, Brasil}
+
+\leadauthor{Melo}
+
+\significancestatement{%
+A avaliação não-destrutiva do frescor da carne e da qualidade de carcaças
+continua sendo um gargalo crítico na segurança alimentar e nas cadeias de
+valor da pecuária. Este artigo apresenta o Atomos MSI, um sistema de imagem
+multiespectral de 5 bandas ($\lambda \in \{365, 450, 530, 660, 850\}$\,nm)
+montado em um braço robótico SCARA de 3 eixos, integrado a uma pilha de
+software de análise em tempo real. Demonstramos a aquisição laboratorial de
+assinaturas espectrais de amostras de frango, derivamos frações redox de
+mioglobina e índices de frescor a partir das bandas VIS/UV, e posicionamos
+a plataforma tanto como instrumento analítico de laboratório quanto como
+protótipo industrial alinhado ao arcabouço de fusão espectral multiangular
+proposto para a classificação automatizada de carcaças de ruminantes.
+Trabalhos futuros integram inferência ML/DL diretamente em hardware embarcado
+(SoC classe Raspberry Pi), fechando a lacuna entre a caracterização laboratorial
+e o uso inline em frigoríficos.}
+
+\authorcontributions{L.S.M.\ projetou e implementou a pilha de software Atomos,
+a integração robótica, a metodologia de análise espectral e o design experimental.}
+
+\authordeclaration{O autor declara não haver conflito de interesses.}
+
+\equalauthors{}
+\correspondingauthor{\textsuperscript{1}Correspondência:
+joao\_leonardi.melo@somosicev.com}
+
+\keywords{Imagem Multiespectral $|$ Qualidade de Carne $|$ Mioglobina $|$
+Ensaio Não-Destrutivo $|$ Robótica $|$ IA Embarcada}
+
+\begin{abstract}
+Descrevemos o projeto, a implementação e os primeiros resultados experimentais
+do Atomos MSI, uma plataforma robótica de imagem multiespectral voltada para
+a avaliação não-destrutiva da qualidade de carne. O hardware consiste em um
+manipulador SCARA de 3 eixos portando uma carga útil de 5 bandas LED/sensor
+(UV 365\,nm, Azul 450\,nm, Verde 530\,nm, Vermelho 660\,nm, IV 850\,nm). A
+pilha de software compreende uma interface desktop Electron/React, um backend
+Python FastAPI para análise espectral e um link Bluetooth de baixa energia com
+o controlador do robô. Imagens de reflectância espectral de uma amostra de
+frango fresco foram adquiridas em todas as cinco bandas, fornecendo reflectâncias
+médias de UV\,=\,49,5\%, Azul\,=\,66,0\%, Verde\,=\,69,4\%, Vermelho\,=\,49,9\%
+e IV\,=\,36,3\%. Os índices derivados incluem um índice de oxidação de 1,90,
+uma razão de frescor TVB-N de 0,53 e frações de mioglobina de
+OxiMb\,14,7\%, MetMb\,53,4\% e DesoxiMb\,31,9\%, classificando a amostra
+como \textit{Degradada} com pontuação de frescor de 2\%. Discutimos o perfil
+espectral no contexto do conteúdo de cromóforos específico de frango e
+identificamos a necessidade de calibração por espécie. A plataforma é
+posicionada tanto como instrumento laboratorial para o desenvolvimento de
+métodos espectrais quanto como protótipo industrial para classificação
+multiangular de carcaças.
+Um roteiro para a integração de modelos ML/DL e implantação embarcada em
+classe Raspberry Pi é apresentado.
+\end{abstract}
+
+\dates{}
+\doi{}
+
+% ---------------------------------------------------------------
+\begin{document}
+\selectlanguage{brazil}
+
+\maketitle
+\thispagestyle{firststyle}
+\ifthenelse{\boolean{shortarticle}}
+  {\ifthenelse{\boolean{singlecolumn}}{\abscontentformatted}{\abscontent}}{}
+
+% ---------------------------------------------------------------
+\dropcap{A} avaliação não-destrutiva da qualidade da carne é um desafio
+consolidado na ciência dos alimentos e na indústria pecuária. A inspeção
+visual por classificadores treinados permanece como padrão regulatório no
+Brasil para carcaças bovinas, ovinas e caprinas (MAPA IN\,9/2004), mas a
+concordância entre avaliadores raramente supera $\kappa = 0{,}75$,
+introduzindo variabilidade sistemática entre plantas de processamento e
+elos da cadeia produtiva.
+A imagem multiespectral e hiperespectral (MSI/HSI) oferece um caminho para
+avaliação objetiva e reprodutível da qualidade, codificando a bioquímica
+tecidual diretamente em assinaturas de reflectância por bandas de comprimento
+de onda cuidadosamente escolhidas.
+Sistemas HSI completos, cobrindo 100--400+ bandas, alcançam alta resolução
+espectral, mas custam USD\,30.000--150.000+ e geram centenas de megabytes por
+quadro, tornando o uso inline em frigoríficos impraticável.
+Sistemas MSI trocam densidade espectral por custo e velocidade, operando em
+um conjunto esparso de bandas fisicamente motivadas para sondar cromóforos
+específicos.
+
+O Atomos MSI ocupa esse nicho: uma plataforma de 5 bandas operando em
+\{365, 450, 530, 660, 850\}\,nm, montada em um manipulador robótico e
+suportada por uma pilha completa de software de análise em tempo real.
+Este artigo reporta a arquitetura do sistema, resultados experimentais de
+uma sessão de aquisição com frango e o roteiro de pesquisa rumo à inferência
+ML embarcada e à classificação multiespécies de carcaças.
+
+
+% ---------------------------------------------------------------
+\section*{Arquitetura do Sistema}
+
+\subsection*{Hardware}
+
+A plataforma de hardware do Atomos MSI (Figura~\ref{fig:robot}) consiste em
+três subsistemas.
+
+\textbf{Braço Robótico.} Um manipulador SCARA de 3 eixos provê
+posicionamento repetível da carga útil sensorial sobre a superfície da
+amostra. O braço é controlado por um microcontrolador ESP32-C3 (Robô BB06)
+comunicando-se via Bluetooth Low Energy (BLE) com o computador host.
+Atuadores servo nas juntas BB01--BB04 permitem posicionamento angular com
+repetibilidade submilimétrica no efetuador final para distâncias de amostra
+de 100--400\,mm. A topologia SCARA é adequada para tarefas de varredura
+planar sobre superfícies planas ou levemente curvas, como cortes musculares
+em bandeja de inspeção.
+
+\textbf{Carga Útil Multiespectral.} O cabeçote sensorial carrega cinco fontes
+de iluminação LED de banda estreita e uma câmera CMOS monocromática:
+UV (365\,nm), Azul (450\,nm), Verde (530\,nm), Vermelho (660\,nm) e
+Infravermelho Próximo (850\,nm). As imagens de cada banda são adquiridas
+sequencialmente, ativando um LED por vez e capturando um quadro completo,
+produzindo cinco imagens de reflectância registradas espacialmente por ciclo
+de aquisição. Os cinco comprimentos de onda foram escolhidos para sondar
+cromóforos fisicamente motivados: 365\,nm excita fluoróforos de oxidação
+lipídica (TBARS); 450\,nm aproxima o pico de absorção da DesoxiMb em
+430--473\,nm; 530\,nm cobre a banda $\alpha$ da OxiMb em 543\,nm e o ponto
+isosbéstico próximo a 525\,nm; 660\,nm sobrepõe a banda de absorção da MetMb
+em 632\,nm; 850\,nm fornece uma referência de sobretom N--H proteico na
+borda NIR. Uma caixa de eletrônicos interna abriga os drivers de LED, a
+regulação de potência e o módulo de comunicação BLE.
+
+\textbf{Computador Host.} Um notebook convencional rodando macOS hospeda a
+pilha de software Atomos e conecta-se ao controlador do robô via BLE e à
+câmera via USB.
+
+\begin{figure}[tbhp]
+\centering
+\includegraphics[width=\linewidth]{../images/robot_and_msi_device_and_sample}
+\caption{Configuração laboratorial do Atomos MSI. O robô SCARA de 3 eixos
+posiciona a carga útil multiespectral de 5 bandas sobre uma amostra de
+carne fresca na bandeja de inspeção. Os rótulos identificam a caixa de
+eletrônicos interna, o cabeçote sensor multiespectral e a amostra de carne.}
+\label{fig:robot}
+\end{figure}
+
+\subsection*{Pilha de Software}
+
+O software Atomos (Figura~\ref{fig:software}) é uma aplicação desktop
+multiplataforma construída com Electron\,33 (renderer: React\,18 + TypeScript,
+ponte de backend: Node.js IPC).
+
+\textbf{Módulo de captura.} A página de captura conecta-se à câmera do sistema
+via API WebRTC \texttt{MediaDevices}, dispara sequências de LED pelo pipeline
+BLE e armazena cada quadro de banda como uma URL de dados PNG com metadados
+associados (nome da banda, comprimento de onda, timestamp, resolução).
+
+\textbf{Backend de análise.} Um servidor Python\,3.12 FastAPI (porta 7842)
+recebe imagens de banda codificadas via HTTP POST para
+\texttt{/analyse/session}. O servidor decodifica cada quadro em um array de
+luminância, computa estatísticas por banda, deriva o espectro de reflectância
+médio $\{R_\lambda\}$ e executa o pipeline completo de análise: índices
+espectrais, inferência de grupos funcionais, classificação por similaridade de
+cosseno de material, detecção de modo da amostra e modelos de domínio
+específico para solo e carne. O modelo de carne (descrito na
+Seção~\ref{sec:indices}) opera exclusivamente nas bandas VIS e UV, excluindo
+explicitamente o canal 850\,nm cujos LEDs de placa produzem irradiância
+insuficiente para estimativa confiável de reflectância na revisão atual do
+hardware.
+
+\textbf{Página de Qualidade de Carne.} Uma interface dedicada exibe as cinco
+miniaturas das bandas capturadas com barras de reflectância, uma curva espectral
+renderizada, barra empilhada de mioglobina, barra de razão TVB-N, medidores
+radiais de qualidade, grades de índices de cor/oxidação e um módulo de
+exportação (CSV + PNG) suportado pela ponte IPC Electron
+\texttt{dialog.showSaveDialog} / \texttt{fs.writeFileSync}.
+
+\textbf{Página de controle do robô.} Uma interface robótica baseada em BLE
+permite controle manual de juntas, pipelines de varredura automatizados
+(sequência de passos LED + captura) e monitoramento em tempo real do estado
+de cada servo e da conexão BLE.
+
+\begin{figure*}[tbhp]
+\centering
+\includegraphics[width=\linewidth]{../images/atomic open software}
+\caption{Interface desktop do Atomos MSI exibindo a página de Análise de
+Qualidade de Carne. Painel esquerdo: cinco miniaturas de banda capturada
+(UV, Azul, Verde, Vermelho, IV) com barras de reflectância por banda e o
+espectro de reflectância reconstruído. Painel central: emblema de classificação
+de frescor (\textit{Degradado}), medidores radiais de qualidade (OxiMb, MetMb,
+razão TVB-N, CIE $a^*$, estimativa de pH, pontuação de frescor) e grade de
+índices de cor/oxidação. Painel direito: faixas de referência e tabela de
+atribuição de bandas.}
+\label{fig:software}
+\end{figure*}
+
+
+% ---------------------------------------------------------------
+\section*{Índices Espectrais e Modelo de Carne}
+\label{sec:indices}
+
+\subsection*{Absorbância e Atribuição de Banda}
+
+Os valores brutos de pixel são convertidos em reflectância $R_\lambda \in [0,1]$
+pela normalização da luminância média por 255. A absorbância é calculada como
+$A_\lambda = -\log_{10}(R_\lambda)$, seguindo a convenção Beer--Lambert usada
+na literatura de cor de carne. O mapeamento banda–cromóforo
+é resumido na Tabela~\ref{tab:bandas}.
+
+\begin{table}[h]
+\caption{Atribuição de banda e cromóforos-alvo.\label{tab:bandas}}
+\begin{tabular}{@{}llll@{}}
+\hline\hline
+Banda     & $\lambda$ (nm) & Alvo primário              & Pico na literatura \\
+\hline
+UV        & 365 & Fluoróforos de oxidação lipídica & TBARS, $\sim$365 \\
+Azul      & 450 & DesoxiMb                          & 430--473\,nm \\
+Verde     & 530 & Banda $\alpha$ da OxiMb           & 543\,nm \\
+Vermelho  & 660 & MetMb                             & 632\,nm \\
+IV        & 850 & Sobretom N--H proteico            & 853--858\,nm \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection*{Particionamento Redox da Mioglobina}
+
+O método de Krzywicki (1979) requer reflectância exatamente em 473, 525, 572
+e 700\,nm — um conjunto de bandas não disponível no sistema de 5 bandas.
+Adotamos uma heurística de razão de absorbância que preserva a lógica física
+de discriminação:
+
+\begin{align}
+s_\mathrm{Oxi}   &= \min\!\left(4,\; A_{530}/A_{660}\right) \label{eq:soxi}\\
+s_\mathrm{Met}   &= \min\!\left(4,\; A_{660}/A_{530}\right) \label{eq:smet}\\
+s_\mathrm{Desox} &= \min\!\left(4,\; A_{450}/A_{530}\right) \label{eq:sdesox}
+\end{align}
+
+As porcentagens são obtidas por normalização estilo softmax:
+$\mathrm{pct}_i = s_i / \sum_j s_j \times 100$.
+A OxiMb domina quando $A_{530} \gg A_{660}$ (forte absorção no verde,
+característica da banda $\alpha$ a 543\,nm); a MetMb domina quando
+$A_{660} \gg A_{530}$ (escurecimento); a DesoxiMb domina quando $A_{450}$
+está elevada em relação a $A_{530}$.
+
+\subsection*{Índices de Frescor e Oxidação}
+
+O índice de oxidação $\mathrm{OxI} = A_{660}/A_{530}$ aumenta monotonicamente
+com o acúmulo de MetMb. A razão de frescor TVB-N $\mathrm{TVBN} = A_{530}/A_{660}$
+aproxima a razão da literatura $A_{576}/A_{540}$ (correlação $r_p = -0{,}915$
+com a concentração de TVB-N) usando as bandas disponíveis
+mais próximas. Um índice de fluorescência UV $\mathrm{IFU} = R_{365}/R_{660}$
+codifica a fluorescência de subprodutos de oxidação lipídica. O proxy CIE $a^*$
+é calculado como $a^* \approx 60(R_{660} - R_{450}) + 20(R_{660} - R_{530})$,
+uma aproximação linear empírica da coordenada $a^*$ da Commission Internationale
+de l'\'{E}clairage a partir da reflectância VIS.
+
+Limiares de classificação de frescor (calibrados em espectros de referência
+de estado conhecido):
+
+\begin{equation}
+\text{Classe} =
+\begin{cases}
+\text{Fresco}    & \mathrm{TVBN} > 1{,}8 \;\wedge\; \mathrm{OxI} < 0{,}5 \;\wedge\; \mathrm{IFU} < 1{,}2 \\
+\text{Moderado}  & \mathrm{TVBN} > 1{,}0 \;\wedge\; \mathrm{OxI} < 0{,}9 \;\wedge\; \mathrm{IFU} < 2{,}0 \\
+\text{Degradado} & \text{caso contrário}
+\end{cases}
+\label{eq:classe}
+\end{equation}
+
+
+% ---------------------------------------------------------------
+\section*{Resultados Experimentais}
+
+\subsection*{Amostra e Aquisição}
+
+Uma sobrecoxa de frango com osso fresca (\textit{Gallus gallus domesticus})
+foi posicionada na bandeja de inspeção a uma distância de trabalho de
+aproximadamente 150\,mm da carga útil sensorial. Cinco imagens de banda foram
+adquiridas sequencialmente (Figura~\ref{fig:frames}), cada uma em resolução
+completa do sensor. O backend Python calculou médias de luminância por pixel e
+reflectâncias normalizadas; o espectro médio resultante é mostrado na
+Figura~\ref{fig:spectrum}.
+
+\begin{figure}[tbhp]
+\centering
+\includegraphics[width=\linewidth]{../images/capture_frames}
+\caption{Quadros de banda capturados para a amostra de frango. Cada tile
+mostra o quadro monocromático bruto sob a iluminação LED correspondente,
+rotulado com o nome da banda e comprimento de onda. As barras de reflectância
+abaixo dos tiles Azul, Verde e Vermelho indicam a reflectância média calculada
+para cada comprimento de onda.}
+\label{fig:frames}
+\end{figure}
+
+\begin{figure}[tbhp]
+\centering
+\includegraphics[width=\linewidth]{../images/reflectance_spectrum}
+\caption{Espectro de reflectância médio da amostra de frango nas cinco bandas
+de aquisição. O formato espectral — com pico no Verde (530\,nm, 69,4\%) e
+menor valor no Vermelho (49,9\%) — é característico do tecido de superfície
+de frango (pele/gordura), que possui menor conteúdo de mioglobina que o músculo
+bovino e reflete mais fortemente na região azul-verde.}
+\label{fig:spectrum}
+\end{figure}
+
+\subsection*{Perfil Espectral}
+
+A Tabela~\ref{tab:resultados} resume todos os índices derivados da sessão de
+aquisição de 2026-05-03T15:43.
+
+\begin{table}[h]
+\caption{Índices espectrais derivados — amostra de frango, 2026-05-03.\label{tab:resultados}}
+\begin{tabular}{@{}llll@{}}
+\hline\hline
+Índice                  & Valor   & Unid. & Método \\
+\hline
+Classe de frescor       & Degradado & --  & Eq.\,\ref{eq:classe} \\
+Pontuação de frescor    & 2,3     & \%    & Proxy VIS \\
+OxiMb                   & 14,7    & \%    & Eq.\,\ref{eq:soxi} \\
+MetMb                   & 53,4    & \%    & Eq.\,\ref{eq:smet} \\
+DesoxiMb                & 31,9    & \%    & Eq.\,\ref{eq:sdesox} \\
+Razão TVB-N             & 0,525   & --    & $A_{530}/A_{660}$ \\
+Índice de oxidação      & 1,904   & --    & $A_{660}/A_{530}$ \\
+Estabilidade de cor     & 0,719   & --    & $R_{660}/R_{530}$ \\
+Proxy CIE $a^*$         & $-$13,6 & --    & Proxy VIS \\
+Fluorescência UV        & 0,992   & --    & $R_{365}/R_{660}$ \\
+Índice de escurecimento & $-$0,164 & --   & $(R-G)/(R+G)$ \\
+Estimativa de pH        & 6,21    & --    & Heurístico \\
+\hline
+Reflectância UV         & 49,5    & \%    & Média de pixel \\
+Reflectância Azul       & 66,0    & \%    & Média de pixel \\
+Reflectância Verde      & 69,4    & \%    & Média de pixel \\
+Reflectância Vermelho   & 49,9    & \%    & Média de pixel \\
+Reflectância IV         & 36,3    & \%    & Média de pixel \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection*{Interpretação}
+
+O formato espectral (Verde $>$ Azul $>$ UV $\approx$ Vermelho, IV moderado)
+é consistente com \textit{pele de frango ou gordura subcutânea}, e não com
+músculo vermelho exposto. O músculo de frango contém aproximadamente
+0,05\,mg/g de mioglobina versus 0,5\,mg/g no \textit{longissimus dorsi}
+bovino, portanto a discriminação centrada em mioglobina
+usada para carne bovina não se transfere diretamente. Com baixo teor
+absoluto de mioglobina, as bandas Verde/Azul são dominadas pelo espalhamento
+de colágeno e lipídios em vez da absorção de OxiMb, o que explica a
+reflectância elevada a 530\,nm (69,4\%) e o proxy CIE $a^*$ negativo
+($-13,6$).
+
+A razão TVB-N de 0,525 (limiar para Fresco: $>1,8$) e o índice de oxidação
+de 1,904 (Fresco: $<0,5$) ambos indicam estado oxidativo avançado. O índice
+de fluorescência UV de 0,992 sugere a presença de subprodutos de oxidação
+lipídica acima do nível basal. O pH estimado de 6,21 está no limite superior
+da faixa normal de frango (5,7--6,0), consistente com risco de deterioração
+em estágio inicial.
+
+Em conjunto, os índices são \textit{parcialmente interpretáveis} para frango,
+mas requerem recalibração específica por espécie. Os limiares de classificação
+na Eq.\,\ref{eq:classe} foram derivados de espectros de referência bovinos;
+espera-se que o frango fresco apresente TVBN\,$\approx$\,0,9--1,2 e
+OxI\,$\approx$\,0,8--1,3 devido à menor linha de base de mioglobina.
+Estabelecer uma biblioteca espectral de referência específica para frango
+é o próximo passo experimental imediato.
+
+
+% ---------------------------------------------------------------
+\section*{Alinhamento com o Arcabouço de Classificação de Carcaças}
+
+A plataforma Atomos MSI é projetada para suportar a classificação ordinal
+automatizada de carcaças de ruminantes via fusão espectral multiangular sob
+restrições de latência industrial ($< 30$\,s no $p_{95}$ para ovinos a
+600\,cabeças/hr). A Tabela~\ref{tab:alinhamento} mapeia os principais eixos
+de design desse arcabouço no protótipo Atomos atual.
+
+\begin{table}[h]
+\caption{Eixos de design do arcabouço de classificação e estado atual do protótipo
+Atomos MSI.\label{tab:alinhamento}}
+\begin{tabular}{@{}p{2.2cm}p{2.4cm}p{2.4cm}@{}}
+\hline\hline
+Eixo & Alvo & Atomos atual \\
+\hline
+Faixa espectral &
+VIS + NIR + SWIR (400--2500\,nm) &
+5 bandas, 365--850\,nm \\
+Seleção de bandas &
+SPA / CARS / mRMR a partir de HSI &
+Fisicamente motivada, fixa \\
+Aquisição &
+Multiangular, 5 poses anatômicas &
+Angulo único, posicionamento manual \\
+Robô &
+6 eixos, 350--1400 carc./hr &
+SCARA 3 eixos, taxa laboratorial \\
+Fusão &
+Vetor de características $\mathbf{x}\in\mathbb{R}^d$ (CIELAB, índices espectrais, GLCM) &
+Espectro médio por banda + índices derivados \\
+Classificação &
+Ordinal ($\hat{y}\in\{1,\ldots,5\}$), perda penalizada &
+Regra de limiar em 3 classes \\
+Implantação &
+Embarcado (SoC classe Raspberry Pi) &
+Notebook (app Electron + Python) \\
+Certificado &
+Digital, com pontuação de confiança &
+Exportação CSV + PNG \\
+\hline
+\end{tabular}
+\end{table}
+
+A plataforma Atomos cumpre dois papéis complementares neste roteiro.
+
+\textbf{Como instrumento laboratorial}, ela viabiliza o desenvolvimento de
+métodos espectrais: construção de bibliotecas de referência por espécie e tipo
+de tecido, validação das atribuições banda–cromóforo sob iluminação controlada
+e geração de conjuntos de dados anotados para treinamento de modelos. O acesso
+direto do software às imagens individuais de cada banda (em vez de RGB
+composto) preserva toda a informação espectral necessária para engenharia de
+características.
+
+\textbf{Como protótipo industrial}, ele demonstra a viabilidade do laço de
+aquisição robótica — sequenciamento de LED por BLE, captura automatizada por
+banda, análise espectral em tempo real e geração de registro digital — em
+escala laboratorial. O escalonamento para o contexto de frigorífico requer a
+substituição do braço SCARA por um manipulador de 6 eixos, aumento da
+irradiância LED para aquisição NIR confiável e integração de um algoritmo de
+planejamento multipose.
+
+
+% ---------------------------------------------------------------
+\section*{Roteiro: Integração ML/DL e Implantação Embarcada}
+
+\subsection*{Integração de Modelos}
+
+O classificador de frescor atual (Eq.\,\ref{eq:classe}) é uma regra de limiar
+sobre três características artesanais. A atualização planejada substitui isso
+por modelos ML/DL supervisionados treinados em aquisições espectrais anotadas:
+
+\begin{enumerate}
+\item \textbf{Linha de base tabular.} Random Forest ou Gradient Boosting sobre
+      o vetor de características completo (12 índices espectrais + 5 reflectâncias
+      de banda), usando perda ordinal para penalizar predições distantes da classe
+      verdadeira.
+
+\item \textbf{CNN espacial.} Uma rede convolucional leve (MobileNetV3 ou
+      EfficientNet-Lite) operando no tensor de imagem de 5 bandas empilhadas
+      $\mathcal{I} \in \mathbb{R}^{H \times W \times 5}$, capturando
+      heterogeneidade espacial (p.ex., distribuição de marmoreio de gordura)
+      que os espectros médios por pixel descartam.
+
+\item \textbf{Destilação de conhecimento.} Um modelo professor maior treinado
+      em dados HSI (100+ bandas) transfere conhecimento espectral para o aluno
+      de 5 bandas, compensando a perda de informação na redução de bandas. Este
+      pipeline (HSI $\rightarrow$ seleção SPA/CARS $\rightarrow$ implantação
+      MSI) constitui a metodologia central desta abordagem.
+\end{enumerate}
+
+O endpoint \texttt{/analyse/session} do backend Python já retorna os arrays de
+banda brutos junto com os índices derivados, fornecendo o ponto de entrada de
+inferência para qualquer modelo scikit-learn ou ONNX serializado sem alterações
+na camada IPC do Electron.
+
+\subsection*{Implantação Embarcada no Raspberry Pi}
+
+O servidor Python FastAPI roda em qualquer sistema POSIX com Python\,3.12 e
+não possui dependência rígida de hardware GPU. A implantação em um
+Raspberry Pi\,5 (ARM Cortex-A76, 8\,GB LPDDR4X) é direta:
+
+\begin{itemize}
+\item O gerenciador de ambiente virtual \texttt{uv} trata da instalação de
+      dependências a partir do \texttt{pyproject.toml} sem modificação.
+\item NumPy, scikit-learn e ONNX Runtime possuem wheels ARM64 disponíveis
+      via PyPI, cobrindo o caminho completo de inferência tabular e CNN
+      destilada.
+\item A interface desktop Electron é substituída por um serviço FastAPI
+      headless acessado por uma interface tablet ou uma tela touchscreen do
+      Raspberry Pi, reduzindo a pilha de software apenas ao backend Python.
+\item A comunicação BLE com o controlador do robô (ESP32-C3) é mantida via
+      \texttt{bleak} (biblioteca BLE assíncrona), já presente na árvore de
+      dependências.
+\end{itemize}
+
+Latência de inferência esperada no RPi\,5 para o modelo tabular: $< 5$\,ms
+por amostra (desprezível vs.\ o ciclo de aquisição espectral de
+$\approx 400$\,ms). Inferência CNN com um modelo MobileNetV3-Small ONNX:
+$\approx 80$--$150$\,ms em ARM NEON, dentro do orçamento de inferência de
+2\,s para o pipeline inline.
+
+O caminho de atualização de hardware é: SCARA (atual) $\rightarrow$
+manipulador de 6 eixos com planejador de 5 poses $\rightarrow$ célula inline
+de frigorífico com gatilho de esteira.
+
+
+% ---------------------------------------------------------------
+\section*{Discussão e Limitações}
+
+\textbf{Irradiância do LED IV.} O canal de 850\,nm atualmente contribui com
+irradiância insuficiente para estimativa confiável de reflectância; ele é
+excluído de todos os índices de qualidade de carne. Isso limita os proxies de
+composição baseados em NIR (água, gordura via sobretom C--H). A substituição
+dos LEDs IV de placa por emissores de maior potência (50--100\,mW vs.\ atual
+$\sim$5\,mW) é a correção de hardware de maior prioridade, uma vez que a
+banda de 850\,nm é crítica para estimativas de desnaturação proteica e teor
+de gordura.
+
+\textbf{Especificidade por espécie.} Todos os limiares de frescor e assinaturas
+de referência foram derivados de espectros de músculo bovino. O frango possui
+aproximadamente $10\times$ menos mioglobina, tornando os índices centrados em
+mioglobina não confiáveis sem recalibração. Uma biblioteca de referência
+dedicada para frango, cobrindo estados fresco, moderado e degradado sob a
+mesma geometria de aquisição, é necessária antes que o sistema possa ser usado
+como ensaio confiável de frescor para carne de frango.
+
+\textbf{Limitação de ângulo único.} A configuração atual adquire uma única
+região espacial por sessão. A aquisição multiangular é essencial para avaliação
+em nível de carcaça, onde a distribuição de gordura e a exposição muscular
+variam entre regiões anatômicas.
+
+\textbf{Sem calibração radiométrica absoluta.} A reflectância é calculada como
+valor médio de pixel / 255, sem um painel de referência Spectralon ou branco.
+Isso torna os valores relativos à sessão em vez de absolutos, introduzindo
+variância entre sessões por mudanças na potência do LED, tempo de exposição e
+distância de trabalho.
+
+
+% ---------------------------------------------------------------
+\section*{Conclusão}
+
+Apresentamos o Atomos MSI, um sistema robótico de imagem multiespectral de 5
+bandas com uma pilha completa de hardware-software para análise não-destrutiva
+da qualidade de carne. A aquisição experimental de uma amostra de frango
+produziu um relatório completo de índices espectrais e bioquímicos em segundos
+após a captura. Os resultados destacam tanto a viabilidade da abordagem quanto
+a necessidade de calibração específica por espécie, iluminação NIR de maior
+irradiância e aquisição multiangular. A plataforma serve como ambiente de desenvolvimento laboratorial e protótipo
+de hardware que evoluirá em direção à implantação inline em frigoríficos via
+integração de modelos ML/DL e computação embarcada em classe Raspberry Pi.
+
+
+\end{document}
