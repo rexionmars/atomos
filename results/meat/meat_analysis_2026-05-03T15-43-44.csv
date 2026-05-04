@@ -1,0 +1,26 @@
+Property,Value,Unit,Method
+freshness_class,Degraded,,spectral
+freshness_pct,2.3,%,spectral
+pct_oxymyoglobin,14.7,%,Krzywicki approx.
+pct_metmyoglobin,53.4,%,Krzywicki approx.
+pct_deoxymyoglobin,31.9,%,Krzywicki approx.
+tvbn_freshness_ratio,0.5253,,A530/A660
+oxidation_index,1.9038,,A660/A530
+color_stability_index,0.7188,,R660/R530
+cie_a_star_proxy,-13.57,,VIS proxy
+water_pct,0.0,%,heuristic
+fat_pct,0.0,%,heuristic
+ph_estimate,6.21,,heuristic
+water_proxy,0.0000,,1-IR
+fat_proxy,0.0000,,IR/(R+G)
+uv_fluorescence_index,0.9924,,UV/R
+browning_index,-0.1636,,(R-G)/(R+G)
+redness_proxy,-10.53,,a* proxy
+protein_denatur_proxy,0.1636,,(G-IR)/(G+IR)
+,,,
+Band,Reflectance,%
+UV,49.501,%
+Blue,65.992,%
+Green,69.395,%
+Red,49.880,%
+IR,36.323,%

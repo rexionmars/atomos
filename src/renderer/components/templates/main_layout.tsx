@@ -65,6 +65,12 @@ const IconSoil = () => (
     <path d="M12 5V3"/>
   </svg>
 );
+const IconMeat = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+    <path d="M19 5c-1.5 0-2.8.5-3.8 1.3L7 14l-2 2a3 3 0 0 0 4.2 4.2l2-2 7.7-8.2C19.5 8.8 20 7.5 20 6a1 1 0 0 0-1-1z"/>
+    <path d="M10.5 8.5a2.5 2.5 0 1 0-3.5 3.5"/>
+  </svg>
+);
 
 interface NavItem { page: ActivePage; icon: React.FC; label: string; }
 
@@ -73,6 +79,7 @@ const navItems: NavItem[] = [
   { page: 'spectral', icon: IconSpectral, label: 'Spectral' },
   { page: 'applied',  icon: IconApplied,  label: 'Applied' },
   { page: 'soil',     icon: IconSoil,     label: 'Soil' },
+  { page: 'meat',     icon: IconMeat,     label: 'Meat' },
   { page: 'chemical', icon: IconFlask,    label: 'Chemical' },
   { page: 'robot',    icon: IconRobot,    label: 'Robot' },
 ];

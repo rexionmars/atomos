@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type ActivePage = 'capture' | 'robot' | 'chemical' | 'spectral' | 'applied' | 'soil';
+export type ActivePage = 'capture' | 'robot' | 'chemical' | 'spectral' | 'applied' | 'soil' | 'meat';
 
 interface UIStore {
   activePage: ActivePage;

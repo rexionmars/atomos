@@ -2,7 +2,6 @@
 // All functions operate on normalized reflectance spectra (0-1 per band).
 // References: empirical MSI/NIR literature for 5-band systems (UV+RGB+IR).
 
-import { toAbsorbance } from './calibration';
 
 // ── Shared types ──────────────────────────────────────────────────────────────
 
@@ -154,20 +153,20 @@ export interface MeatIndices {
 }
 
 export function computeMeatIndices(s: Partial<Spectrum>): MeatIndices {
+  // IR (850 nm) excluded — on-board IR LEDs are too weak for reliable reflectance.
   const uv = get(s, 'UV'), b = get(s, 'Blue'), g = get(s, 'Green');
-  const r  = get(s, 'Red'), ir = get(s, 'IR');
+  const r  = get(s, 'Red');
 
-  // Atenuância (absorbância de reflectância)
-  const absv = (v: number) => -Math.log(Math.max(v, 1e-4));
-  const Ag = absv(g), Ab = absv(b), Ar = absv(r), Air = absv(ir);
+  // Atenuância: A(λ) = -log10(R(λ))  — Beer-Lambert base 10
+  const absv = (v: number) => -Math.log10(Math.max(v, 1e-4));
+  const Ag = absv(g), Ab = absv(b), Ar = absv(r);
 
-  // Oxidation: A660/A530 (MetMb absorbs at 632 nm, OxyMb at 543 nm)
+  // Oxidation: A660/A530
   const oxidationIndex = Ag > 1e-4 ? Math.min(4, Ar / Ag) : 1.0;
 
-  const waterProxy = Math.max(0, 1 - ir);
-
-  const rg_denom = r + g + 0.001;
-  const fatProxy = Math.min(3, ir / rg_denom);
+  // IR-dependent proxies zeroed out
+  const waterProxy = 0;
+  const fatProxy   = 0;
 
   const uvFluorescenceIndex = r > 0.01 ? Math.min(5, uv / r) : 0;
 
@@ -177,22 +176,19 @@ export function computeMeatIndices(s: Partial<Spectrum>): MeatIndices {
   const rgb_sum = r + g + b + 0.001;
   const rednessProxy = 100 * (r - g) / rgb_sum;
 
-  const gi_denom = g + ir;
-  const proteinDenaturProxy = gi_denom > 0 ? (g - ir) / gi_denom : 0;
+  // Protein denaturation proxy: (G - R) / (G + R)
+  const gr_denom = g + r;
+  const proteinDenaturProxy = gr_denom > 0 ? (g - r) / gr_denom : 0;
 
-  // Krzywicki approximation: Green(530)≈525 nm, Blue(450)≈473 nm, IR(850)≈700 nm
-  const A700 = Air;
-  const denom = Ag - A700;
-  let pctMet = 33.3, pctDeoxy = 33.3;
-  if (Math.abs(denom) > 1e-4) {
-    pctMet   = Math.max(0, Math.min(100, (1.395 - (Ag - A700) / denom) * 100));
-    pctDeoxy = Math.max(0, Math.min(100, 2.375 * (1 - (Ab - A700) / denom) * 100));
-  }
-  const pctOxy_raw = Math.max(0, 100 - pctMet - pctDeoxy);
-  const total = pctOxy_raw + pctMet + pctDeoxy;
-  const pctOxymyoglobin   = total > 0 ? (pctOxy_raw / total) * 100 : 33.3;
-  const pctMetmyoglobin   = total > 0 ? (pctMet     / total) * 100 : 33.3;
-  const pctDeoxymyoglobin = total > 0 ? (pctDeoxy   / total) * 100 : 33.3;
+  // Myoglobin redox partitioning via absorbance-ratio method (mirrors Python exactly)
+  // OxyMb∝A530/A660, MetMb∝A660/A530, DeoxyMb∝A450/A530
+  const sOxy   = Math.min(4, Ag / Math.max(Ar, 1e-4));
+  const sMet   = Math.min(4, Ar / Math.max(Ag, 1e-4));
+  const sDeoxy = Math.min(4, Ab / Math.max(Ag, 1e-4));
+  const totalS = sOxy + sMet + sDeoxy;
+  const pctOxymyoglobin   = totalS > 1e-6 ? (sOxy   / totalS) * 100 : 33.3;
+  const pctMetmyoglobin   = totalS > 1e-6 ? (sMet   / totalS) * 100 : 33.3;
+  const pctDeoxymyoglobin = totalS > 1e-6 ? (sDeoxy / totalS) * 100 : 33.3;
 
   // Colour stability: R660/R530 — lower = more stable red
   const colorStabilityIndex = g > 0.01 ? Math.min(6, r / g) : 0;
@@ -203,9 +199,9 @@ export function computeMeatIndices(s: Partial<Spectrum>): MeatIndices {
   // TVB-N freshness ratio: A530/A660 (Fresh ≈ 2.7, sub-fresh ≈ 1.4, degraded < 1.0)
   const tvbnFreshnessRatio = Ar > 1e-4 ? Math.min(5, Ag / Ar) : 1.0;
 
-  // Freshness classification (thresholds calibrated to 5-band approximation)
+  // Freshness classification — VIS bands only (IR excluded)
   let freshnessClass: MeatIndices['freshnessClass'] = 'Unknown';
-  if (tvbnFreshnessRatio > 1.8 && oxidationIndex < 0.5 && uvFluorescenceIndex < 1.2 && proteinDenaturProxy < 0.1)
+  if (tvbnFreshnessRatio > 1.8 && oxidationIndex < 0.5 && uvFluorescenceIndex < 1.2)
     freshnessClass = 'Fresh';
   else if (tvbnFreshnessRatio > 1.0 && oxidationIndex < 0.9 && uvFluorescenceIndex < 2.0)
     freshnessClass = 'Moderate';
@@ -230,21 +226,19 @@ export interface MeatEstimates {
 }
 
 export function estimateMeatProperties(idx: MeatIndices): MeatEstimates {
-  const water_pct = Math.max(55, Math.min(80, idx.waterProxy * 80));
-
-  // C-H overtone proxy now drives fat estimate (NIR fat index)
-  const fat_pct = Math.max(0, Math.min(30,
-    (idx.fatProxy - 0.5) * 15 + (1 - idx.waterProxy) * 10
-  ));
+  // Water and fat not estimated — IR LEDs unreliable on this hardware.
+  const water_pct = 0;
+  const fat_pct   = 0;
 
   const freshness_pct = Math.max(0, Math.min(100,
-    100 - idx.oxidationIndex * 15 - idx.uvFluorescenceIndex * 10
-        - idx.proteinDenaturProxy * 20
+    idx.pctOxymyoglobin * 0.6
+    + (1 - idx.pctMetmyoglobin / 100) * 25
+    - idx.oxidationIndex * 8
+    - idx.uvFluorescenceIndex * 3
   ));
 
-  // pH heuristic: oxidized/degraded meat tends toward higher pH (protein breakdown)
   const ph_estimate = Math.max(5.4, Math.min(6.8,
-    5.5 + idx.oxidationIndex * 0.15 + idx.proteinDenaturProxy * 0.5
+    5.5 + idx.oxidationIndex * 0.15 + (1 - idx.pctOxymyoglobin / 100) * 0.5
   ));
 
   return { water_pct, fat_pct, freshness_pct, ph_estimate };
